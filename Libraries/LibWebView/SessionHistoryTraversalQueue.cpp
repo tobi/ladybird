@@ -47,10 +47,59 @@ Optional<SessionHistoryTraversalQueue::Item> SessionHistoryTraversalQueue::take_
     return m_algorithm_set.take(*index);
 }
 
+<<<<<<< HEAD
+=======
+Vector<SessionHistoryTraversalQueue::Item> SessionHistoryTraversalQueue::take_synchronous_navigation_steps_through(Web::HTML::CrossProcessId target_navigable, Web::HTML::SessionHistoryEntryIdentity const& last_target_entry)
+{
+    auto last = m_algorithm_set.find_first_index_if([&](auto const& item) {
+        return item.target_navigable == target_navigable && item.target_entry && item.target_entry->identity() == last_target_entry;
+    });
+    if (!last.has_value())
+        return {};
+    auto last_sequence_number = m_algorithm_set[*last].sequence_number;
+
+    Vector<Item> taken;
+    m_algorithm_set.remove_all_matching([&](Item& item) {
+        if (item.target_navigable != target_navigable || item.sequence_number > last_sequence_number)
+            return false;
+        taken.append(move(item));
+        return true;
+    });
+    return taken;
+}
+
+bool SessionHistoryTraversalQueue::run_nested_steps(Item item, Function<void()> on_end)
+{
+    VERIFY(!is_running_nested_steps());
+    auto promise = Core::Promise<Empty>::construct();
+    m_running_nested_steps = promise;
+    item.steps(promise);
+
+    if (promise->is_resolved()) {
+        // NB: The steps that these ran within can have ended meanwhile.
+        schedule_processing();
+        return true;
+    }
+
+    promise->when_resolved([weak_this = make_weak_ptr(), on_end = move(on_end)](Empty) {
+        if (!weak_this)
+            return;
+        on_end();
+        if (weak_this)
+            weak_this->process_queue();
+    });
+    return false;
+}
+
+>>>>>>> 0563601ba (LibWebView: Let the history queue wait for nested navigation steps)
 void SessionHistoryTraversalQueue::process_queue()
 {
     for (;;) {
-        if (is_running_steps()) {
+        // NB: The queue is processed again once these end.
+        if (is_running_nested_steps())
+            return;
+
+        if (is_pending(m_running_steps)) {
             m_running_steps->when_resolved([weak_this = make_weak_ptr()](Empty) {
                 if (weak_this)
                     weak_this->process_queue();
