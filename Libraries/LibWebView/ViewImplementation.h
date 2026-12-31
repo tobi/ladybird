@@ -499,7 +499,8 @@ public:
 
     void preferred_color_scheme_changed();
     bool websites_prefer_dark();
-    // Sends the interface theme to the pages showing the browser's own pages, which follow it.
+    // Sends the interface theme to pages showing the browser's own pages or extension popups and side panels, which
+    // follow it.
     void update_interface_color_scheme();
     void preferred_contrast_changed();
     void preferred_motion_changed();
@@ -1115,8 +1116,9 @@ protected:
     void apply_cursor();
     void apply_tooltip();
     void tell_of_compositor_layers_with_owners_of_nodes();
-    void set_page_background_color_to_system_canvas(bool dark);
+    virtual void set_page_background_color_to_system_canvas(bool dark);
     void set_page_background_color(Gfx::Color);
+    bool follows_interface_theme() const { return m_is_extension_popup || m_extension_sidebar_window.has_value(); }
     Gfx::Color preferred_canvas_background_color() const;
     Web::CSS::PreferredColorScheme preferred_color_scheme_for_page(WebContentPage const&) const;
 

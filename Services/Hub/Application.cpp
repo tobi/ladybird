@@ -72,6 +72,7 @@ void Application::set_ui_info(Hub::UIInfo info)
     auto prefers_reduced_motion_changed = !m_ui_info.has_value() || m_ui_info->prefers_reduced_motion != info.prefers_reduced_motion;
     auto prefers_more_contrast_changed = !m_ui_info.has_value() || m_ui_info->prefers_more_contrast != info.prefers_more_contrast;
     auto system_font_family_changed = !m_ui_info.has_value() || m_ui_info->system_font_family != info.system_font_family;
+    auto interface_color_scheme_changed = !m_ui_info.has_value() || m_ui_info->interface_color_scheme != info.interface_color_scheme;
     m_ui_info = move(info);
     if (scrollbar_track_press_jumps_changed)
         platform_scrollbar_track_press_behavior_changed();
@@ -81,6 +82,12 @@ void Application::set_ui_info(Hub::UIInfo info)
         platform_motion_preference_changed();
     if (prefers_more_contrast_changed)
         platform_contrast_preference_changed();
+    if (interface_color_scheme_changed) {
+        WebView::ViewImplementation::for_each_view([](WebView::ViewImplementation& view) {
+            view.update_interface_color_scheme();
+            return IterationDecision::Continue;
+        });
+    }
     // NB: A WebContent process is told the family when it starts, so only the running ones are told of a change here.
     //     The UI can learn the family after startup, from the desktop's settings portal.
     if (auto family = system_font_family(); system_font_family_changed && family.has_value()) {

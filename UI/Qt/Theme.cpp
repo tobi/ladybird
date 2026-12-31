@@ -633,6 +633,20 @@ QPalette interface_palette(QPalette palette)
     return palette;
 }
 
+QPalette chrome_surface_palette(QPalette const& chrome_palette)
+{
+    auto const& colors = chrome(chrome_palette);
+    auto palette = interface_palette(chrome_palette);
+    palette.setColor(QPalette::Window, colors.toolbar);
+    palette.setColor(QPalette::WindowText, colors.text);
+    palette.setColor(QPalette::Base, colors.toolbar);
+    palette.setColor(QPalette::Text, colors.text);
+    palette.setColor(QPalette::Button, colors.toolbar);
+    palette.setColor(QPalette::ButtonText, colors.icon);
+    palette.setResolveMask(~QPalette::ResolveMask { 0 });
+    return palette;
+}
+
 PanelColors const& panel()
 {
     return is_dark() ? s_dark_panel : s_light_panel;

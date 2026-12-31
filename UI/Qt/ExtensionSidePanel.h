@@ -59,6 +59,7 @@ private:
     int m_width { default_width };
     Optional<int> m_drag_start_x;
     int m_drag_start_width { 0 };
+    bool m_is_updating_chrome_style { false };
 };
 
 }

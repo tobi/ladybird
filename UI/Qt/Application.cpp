@@ -998,6 +998,10 @@ private:
     {
         m_application.m_toggle_menu_bar_action->setChecked(Application::settings().appearance().show_menu_bar);
         m_application.update_website_color_scheme_actions();
+        for (auto* widget : QApplication::topLevelWidgets()) {
+            if (auto* window = as_if<ExtensionWindow>(widget))
+                window->view().update_palette();
+        }
     }
 
     virtual void tab_settings_changed() override

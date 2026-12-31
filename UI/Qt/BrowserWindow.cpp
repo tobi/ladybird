@@ -3025,6 +3025,9 @@ void BrowserWindow::appearance_changed()
     for_each_tab([](Tab& tab) {
         tab.view().update_palette();
     });
+    for (auto const& [_, panel] : m_extension_side_panels)
+        panel->view().update_palette();
+    m_tabs_container->toolbar().update_extension_popover_palette();
 }
 
 void BrowserWindow::new_tab_page_url_changed()

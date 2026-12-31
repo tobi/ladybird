@@ -2769,10 +2769,12 @@ void ViewImplementation::discard_input_events_routed_through_lost_compositor(Bad
     send_queued_input_events();
 }
 
-// A process that hosts a WebUI hosts only the browser's own pages, which follow the interface theme.
+// A process that hosts a WebUI, or a view hosting an extension's browser-chrome UI (popup or side panel, which
+// CanonicalNavigable restricts to its extension's own pages and never allows to navigate to a regular website),
+// follows the interface theme.
 Web::CSS::PreferredColorScheme ViewImplementation::preferred_color_scheme_for_page(WebContentPage const& page) const
 {
-    if (page.client().hosted_web_ui().has_value())
+    if (page.client().hosted_web_ui().has_value() || follows_interface_theme())
         return Application::the().interface_color_scheme();
     return Application::the().website_color_scheme();
 }
@@ -2799,8 +2801,11 @@ void ViewImplementation::preferred_color_scheme_changed()
 
 void ViewImplementation::update_interface_color_scheme()
 {
+    if (follows_interface_theme())
+        set_page_background_color(preferred_canvas_background_color());
+
     traversable().for_each_hosting_page([&](WebContentPage& page) {
-        if (page.client().hosted_web_ui().has_value())
+        if (page.client().hosted_web_ui().has_value() || follows_interface_theme())
             page.async_set_preferred_color_scheme(preferred_color_scheme_for_page(page));
     });
 }
@@ -4826,7 +4831,9 @@ void ViewImplementation::set_page_background_color(Gfx::Color color)
 
 Gfx::Color ViewImplementation::preferred_canvas_background_color() const
 {
-    auto color_scheme = Application::the().website_color_scheme();
+    auto color_scheme = follows_interface_theme()
+        ? Application::the().interface_color_scheme()
+        : Application::the().website_color_scheme();
     if (color_scheme != Web::CSS::PreferredColorScheme::Auto)
         return Web::CSS::SystemColor::canvas(color_scheme);
     return m_system_canvas_background_color;

@@ -112,6 +112,7 @@ public:
     void update_home_button();
     void update_extensions_button();
     void open_extension_popup(RemoteView const& owner_view, u64 view_id, String const& extension_id, WebView::ExtensionButton button, QString const& extension_name, Gfx::IntSize page_size);
+    void update_extension_popover_palette();
 
     void set_update_button(Optional<QString> const& label, bool is_enabled);
     void show_update_popover(QString const& title, QString const& text, Optional<MessagePopover::Action> link, Optional<MessagePopover::Action> dismiss, MessagePopover::Action accept);

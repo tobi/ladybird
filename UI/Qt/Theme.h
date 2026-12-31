@@ -131,6 +131,9 @@ SuggestionColors suggestion_colors(QPalette const&, bool hovered);
 // The palette for widgets that take the interface theme's appearance, such as the reviews of reports. Some platform
 // themes keep the system's palette whatever color scheme is asked for, and the panel colors then stand in for it.
 QPalette interface_palette(QPalette);
+// A fully resolved palette using the chrome's toolbar surface and text colors, for chrome host widgets that Qt would
+// otherwise paint with an unmodified application palette.
+QPalette chrome_surface_palette(QPalette const&);
 
 // The accent color the desktop's settings portal reports, as Qt's palette does not follow it.
 void set_desktop_accent(Optional<QColor>);
