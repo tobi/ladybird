@@ -13,8 +13,8 @@ use serde_json::{Map, Value};
 use super::config_variables::{CONFIG_VARIABLE_COUNT, CONFIG_VARIABLES, ConfigVariableId};
 use super::page::{Browser, BrowserFacts, ListUpdateTime, SettingsPage, SettingsPageAction, SettingsPageEvent};
 use super::{
-    Appearance, AutoplayPolicy, BrowsingBehavior, DnsServer, DnsTransport, Environment, ResolvingProxy, Settings,
-    SettingsChangeId, SettingsChanges, TabSettings, WindowSettings,
+    Appearance, AutoplayPolicy, BrowsingBehavior, DnsServer, DnsTransport, Environment, ProxyMode, ResolvingProxy,
+    Settings, SettingsChangeId, SettingsChanges, TabSettings, WindowSettings,
 };
 use crate::ffi_bytes::{FfiBytes, OnBytes};
 use crate::permissions::{PERMISSION_COUNT, PermissionStore};
@@ -73,6 +73,14 @@ pub struct FfiContentBlockerList {
 }
 
 #[repr(C)]
+pub struct FfiProxySettings {
+    pub mode: ProxyMode,
+    pub url: FfiBytes,
+    pub no_proxy: *const FfiBytes,
+    pub no_proxy_count: usize,
+}
+
+#[repr(C)]
 pub struct FfiDnsServer {
     /// If not, the resolver of the system is asked, and the rest is of no meaning.
     pub is_set: bool,
@@ -126,6 +134,7 @@ pub struct SettingsValues {
     pub new_tab_page_url: FfiBytes,
     pub custom_content_blocker_filters: FfiBytes,
     pub dns_server: FfiDnsServer,
+    pub proxy_settings: FfiProxySettings,
 
     pub languages: *const FfiBytes,
     pub language_count: usize,
@@ -341,6 +350,13 @@ pub unsafe extern "C" fn webview_settings_read(
             })
             .collect();
 
+        let proxy_no_proxy: Vec<FfiBytes> = values
+            .proxy_settings
+            .no_proxy
+            .iter()
+            .map(|entry| lend_text(entry))
+            .collect();
+
         let lent = SettingsValues {
             first_run_complete: values.first_run_complete,
             restore_previous_session: values.restore_previous_session,
@@ -366,6 +382,12 @@ pub unsafe extern "C" fn webview_settings_read(
             new_tab_page_url: lend_text(&values.new_tab_page_url),
             custom_content_blocker_filters: lend_text(&values.custom_content_blocker_filters),
             dns_server: FfiDnsServer::lend(values.dns_server.as_ref()),
+            proxy_settings: FfiProxySettings {
+                mode: values.proxy_settings.mode,
+                url: lend_text(&values.proxy_settings.url),
+                no_proxy: proxy_no_proxy.as_ptr(),
+                no_proxy_count: proxy_no_proxy.len(),
+            },
             languages: languages.as_ptr(),
             language_count: languages.len(),
             zoom_per_host: zoom_per_host.as_ptr(),
@@ -470,6 +492,31 @@ pub unsafe extern "C" fn webview_settings_change(settings: &mut Settings, change
             .map(|json| settings.follow_hub(json, SettingsChangeId(last_applied_change_id)))
             .unwrap_or_default(),
     })
+}
+
+/// Updates the runtime proxy status and resolving-proxy note shown in `about:settings`.
+///
+/// # Safety
+/// The byte slices must be valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn webview_settings_set_proxy_runtime_state(
+    settings: &mut Settings,
+    resolving_proxy_server: FfiBytes,
+    resolves_all_hostnames: bool,
+    status: FfiBytes,
+    is_error: bool,
+    controlled_by_extension: bool,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller passes valid byte slices for this call.
+        let server = unsafe { resolving_proxy_server.to_string_lossy() };
+        let status = unsafe { status.to_string_lossy() };
+        let proxy = (!server.is_empty()).then_some(ResolvingProxy {
+            server,
+            resolves_all_hostnames,
+        });
+        settings.set_proxy_runtime_state(proxy, status, is_error, controlled_by_extension);
+    });
 }
 
 /// Hands `on_json` the settings as they are in the file.

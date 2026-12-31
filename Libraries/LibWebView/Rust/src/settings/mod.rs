@@ -254,11 +254,49 @@ pub struct DnsServer {
     pub validates_dnssec_locally: bool,
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProxyMode {
+    #[default]
+    System,
+    None,
+    Manual,
+}
+
+impl ProxyMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::None => "none",
+            Self::Manual => "manual",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "system" => Some(Self::System),
+            "none" => Some(Self::None),
+            "manual" => Some(Self::Manual),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProxySettings {
+    pub mode: ProxyMode,
+    pub url: String,
+    pub no_proxy: Vec<String>,
+}
+
 /// What the settings depend on besides their file. It stays as it is when the settings are replaced.
 #[derive(Clone, Default)]
 pub struct Environment {
     pub has_update_check: bool,
     pub proxy: Option<ResolvingProxy>,
+    pub proxy_status: String,
+    pub proxy_status_is_error: bool,
+    pub proxy_controlled_by_extension: bool,
     dns_server_is_of_command_line: bool,
 }
 
@@ -318,6 +356,8 @@ pub struct Values {
     /// Domains whose names are looked up with the resolver of the system instead.
     pub dns_exceptions: Vec<String>,
 
+    pub proxy_settings: ProxySettings,
+
     config_variables: [Value; CONFIG_VARIABLE_COUNT],
 }
 
@@ -367,6 +407,7 @@ impl Values {
             dns_server: None,
             dns_server_is_automatic: false,
             dns_exceptions: Vec::new(),
+            proxy_settings: ProxySettings::default(),
             config_variables: CONFIG_VARIABLES.map(|variable| variable.default_value()),
         }
     }
@@ -493,6 +534,7 @@ pub struct SettingsChanges {
     pub global_privacy_control: bool,
     pub crash_report_sending: bool,
     pub dns: bool,
+    pub proxy: bool,
     pub background_networking: bool,
     pub content_blockers: bool,
     /// By `PermissionName`.
@@ -745,6 +787,19 @@ impl Settings {
 
     /// Takes over the settings of the Hub, which has applied the changes up to and with the one with the ID. What it sent
     /// can be older than a change that was made here, which must not go away until the Hub has it.
+    pub fn set_proxy_runtime_state(
+        &mut self,
+        proxy: Option<ResolvingProxy>,
+        status: String,
+        is_error: bool,
+        controlled_by_extension: bool,
+    ) {
+        self.values.environment.proxy = proxy;
+        self.values.environment.proxy_status = status;
+        self.values.environment.proxy_status_is_error = is_error;
+        self.values.environment.proxy_controlled_by_extension = controlled_by_extension;
+    }
+
     pub fn follow_hub(&mut self, mut json: Map<String, Value>, last_applied: SettingsChangeId) -> SettingsChanges {
         self.hub.unconfirmed.retain(|(id, _)| *id > last_applied);
         for (_, changes) in &self.hub.unconfirmed {
@@ -775,6 +830,7 @@ impl SettingsChanges {
             global_privacy_control: changed("globalPrivacyControl"),
             crash_report_sending: changed("crashReportSending"),
             dns: changed("dnsSettings"),
+            proxy: changed("proxySettings"),
             background_networking: changed("backgroundNetworking"),
             content_blockers: changed("contentBlockers"),
             permissions: PermissionName::ALL.map(|name| changed(name.as_str())),

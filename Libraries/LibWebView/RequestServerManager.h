@@ -162,6 +162,7 @@ public:
 
     void disk_cache_settings_changed();
     void dns_settings_changed();
+    void proxy_configuration_changed();
     // Tells each RequestServer whether to ask the Hub about requests that extensions may see.
     void web_request_interception_changed();
 

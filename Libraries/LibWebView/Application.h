@@ -184,6 +184,10 @@ public:
 
     // Applies the settings that extensions control, and tells the extensions that may read them, if they changed.
     void extension_settings_may_have_changed();
+    // Applies the effective proxy configuration (extension > user setting > environment), opening/closing in-process
+    // SSH SOCKS5 tunnels as needed and broadcasting to every live RequestServer.
+    ErrorOr<void, String> update_proxy_configuration();
+    Optional<String> const& last_proxy_error() const { return m_last_proxy_error; }
     // Whether speculative connections and lookups are made, which an extension may turn off.
     bool network_prediction_enabled() const { return m_network_prediction_enabled; }
     ErrorOr<void, String> start_extension_background_page_for_testing(StringView id);
@@ -951,6 +955,8 @@ private:
     // Whether the extensions that load now do so as the browser starts.
     bool m_loads_extensions_at_start { false };
     bool m_network_prediction_enabled { true };
+    Optional<ByteString> m_extension_proxy_settings_json;
+    Optional<String> m_last_proxy_error;
     // The extensions whose background pages wait for start_extension_background_page_for_testing().
     HashTable<String> m_extensions_held_from_start_for_testing;
     // The popup that each tab has open, by the ID of the tab's view.

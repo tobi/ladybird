@@ -3842,6 +3842,17 @@
             // NB: The Hub names a namespace before those inside it.
             parent[path[path.length - 1]] = settings;
         }
+
+        if (hasPermission("proxy") && api.proxy) {
+            const sshFunction = hubFunctions("proxy.ssh");
+            api.proxy.ssh = {
+                getPublicKey: sshFunction("getPublicKey", atMostArguments("proxy.ssh.getPublicKey", 0)),
+                listConfigHosts: sshFunction("listConfigHosts", atMostArguments("proxy.ssh.listConfigHosts", 0)),
+                probeHost: sshFunction("probeHost", firstArgument),
+                connectPassword: sshFunction("connectPassword", firstArgument),
+                enrollKey: sshFunction("enrollKey", firstArgument),
+            };
+        }
     }
 
     // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/menus/overrideContext

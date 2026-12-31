@@ -481,9 +481,29 @@ pub fn handle_request(context: Context, namespace: &str, function: &str, argumen
             Err(error) => Answer::Error(error),
         };
     }
+    if namespace == "proxy.ssh" {
+        if context.is_content_script {
+            return Answer::Error("proxy.ssh is not available to content scripts".to_owned());
+        }
+        if !context.permissions.has("proxy") {
+            return Answer::Error("The extension does not have the proxy permission".to_owned());
+        }
+        return match crate::ssh_proxy::handle_extension_api(function, &arguments) {
+            Ok(result) => Answer::Result(result.to_string()),
+            Err(error) => Answer::Error(error),
+        };
+    }
     if browser_settings::is_namespace(namespace) {
         if context.is_content_script {
             return Answer::Error(format!("{namespace} is not available to content scripts"));
+        }
+        if namespace == "proxy"
+            && function == "set"
+            && context.permissions.has("proxy")
+            && let Some(value) = arguments.get(1).and_then(|details| details.get("value"))
+            && let Err(error) = crate::ssh_proxy::open_tunnels_of_settings(value)
+        {
+            return Answer::Error(error);
         }
         return match browser_settings::handle(
             context.extension_id,
@@ -690,6 +710,9 @@ fn arguments_limit(namespace: &str, function: &str) -> Option<usize> {
         // NB: JSON writes a byte of an ID in at most six.
         ("menus", "remove") => Some(SMALL_ARGUMENTS_LENGTH + 6 * menus::MAX_ID_LENGTH),
         ("menus", "removeAll" | "refresh") => Some(SMALL_ARGUMENTS_LENGTH),
+        ("proxy.ssh", "getPublicKey" | "listConfigHosts" | "probeHost" | "connectPassword" | "enrollKey") => {
+            Some(SMALL_ARGUMENTS_LENGTH)
+        }
         (namespace, "get" | "set" | "clear") if browser_settings::is_namespace(namespace) => {
             Some(SMALL_ARGUMENTS_LENGTH)
         }

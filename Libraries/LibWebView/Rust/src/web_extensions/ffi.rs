@@ -14,7 +14,7 @@ use libwebcommon_rust::fetch::data_url::process_data_url;
 use libwebcommon_rust::fetch::request_body::RequestBody;
 use serde_json::{Value, json};
 
-use crate::ffi_bytes::{FfiBytes, path_from_bytes};
+use crate::ffi_bytes::{FfiBytes, OnBytes, path_from_bytes};
 use crate::rust_panic::abort_on_panic;
 
 use super::action::{self, ActionState};
@@ -2360,6 +2360,23 @@ pub unsafe extern "C" fn web_extensions_extension_setting_change_event(
 #[unsafe(no_mangle)]
 pub extern "C" fn web_extensions_network_prediction_enabled() -> bool {
     abort_on_panic(browser_settings::network_prediction_enabled)
+}
+
+/// Calls `on_json` with the winning extension's normalized proxy settings JSON and returns true, or returns false if no
+/// extension currently controls `proxy.settings`.
+///
+/// # Safety
+/// `on_json` must be safe to invoke with `context`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_proxy_settings(context: *mut c_void, on_json: OnBytes) -> bool {
+    abort_on_panic(|| {
+        let Some(json) = browser_settings::proxy_settings() else {
+            return false;
+        };
+        // SAFETY: The caller supplies a valid callback and context for this call.
+        unsafe { on_json(context, FfiBytes::from_slice(json.as_bytes())) };
+        true
+    })
 }
 
 /// The settings of the browser that the privacy and browserSettings APIs tell, see browser_settings::UserSettings.

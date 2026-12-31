@@ -531,6 +531,10 @@ impl SettingsPage {
             "setDNSExceptions" => {
                 self.did_change(settings.change(|values| values.dns_exceptions = json::dns_exceptions_from_json(data)));
             }
+            "setProxySettings" => {
+                let proxy_settings = super::ProxySettings::from_json(data);
+                self.did_change(settings.change(|values| values.proxy_settings = proxy_settings));
+            }
             "detectDNSServer" if data.is_object() => match (data.string("server"), data.integer("port")) {
                 (Some(server), Some(port)) => {
                     let action = SettingsPageAction::DetectDnsServer {

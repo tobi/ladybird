@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use serde_json::{Value, json};
 
 use super::manifest::Permissions;
+use crate::ssh_proxy::SshProxySpec;
 
 /// What the user chose in the settings of the browser. The Hub supplies these before an extension
 /// starts and whenever the user changes them. Both get() and onChange read the same values.
@@ -32,7 +33,8 @@ pub struct UserSettings {
 
 /// The namespaces of settings, each with the permission that it needs and the names of its settings.
 // NB: A setting that the browser cannot tell is left out, as other browsers leave out those they do not have.
-const NAMESPACES: [(&str, &str, &[&str]); 4] = [
+const NAMESPACES: [(&str, &str, &[&str]); 5] = [
+    ("proxy", "proxy", &["settings"]),
     (
         "privacy.network",
         "privacy",
@@ -219,7 +221,8 @@ pub fn handle(
 /// The settings that an extension may control, each with the check of a value: only one that the browser fully
 /// honors is accepted.
 type Accepts = fn(&Value) -> Result<(), String>;
-const CONTROLLABLE: [((&str, &str), Accepts); 3] = [
+const CONTROLLABLE: [((&str, &str), Accepts); 4] = [
+    (("proxy", "settings"), validate_proxy_settings),
     // NB: The browser makes no speculative connection or lookup while this is false: no preconnect, dns-prefetch or
     //     prefetch link, also none that the speculative parser finds.
     (("privacy.network", "networkPredictionEnabled"), |value| {
@@ -305,6 +308,7 @@ fn controllable_value(namespace: &str, name: &str) -> Option<Value> {
         return Some(value);
     }
     match (namespace, name) {
+        ("proxy", "settings") => Some(json!({ "proxyType": "system" })),
         ("privacy.network", "networkPredictionEnabled") => Some(json!(true)),
         ("privacy.network", "webRTCIPHandlingPolicy") => Some(json!("default")),
         ("privacy.websites", "hyperlinkAuditingEnabled") => Some(json!(false)),
@@ -448,6 +452,170 @@ pub fn network_prediction_enabled() -> bool {
             .map(|(_, value)| value)
             != Some(json!(false))
     })
+}
+
+fn validate_optional_proxy_endpoint(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, String> {
+    let Some(raw) = object.get(key) else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let Some(text) = raw.as_str() else {
+        return Err(format!("proxy.settings.{key} must be a string"));
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "proxy.settings.{key} contains invalid whitespace or control characters"
+        ));
+    }
+    if SshProxySpec::has_ssh_proxy_scheme(trimmed) {
+        SshProxySpec::parse(trimmed)?;
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn validate_proxy_settings(value: &Value) -> Result<(), String> {
+    let Some(object) = value.as_object() else {
+        return Err("proxy.settings value must be an object".to_owned());
+    };
+    let proxy_type = object.get("proxyType").and_then(Value::as_str).unwrap_or("system");
+    match proxy_type {
+        "none" | "system" | "manual" => {}
+        "autoDetect" | "autoConfig" => {
+            return Err(format!("The browser does not support proxyType '{proxy_type}' yet"));
+        }
+        other => return Err(format!("Unknown proxyType '{other}'")),
+    }
+
+    validate_optional_proxy_endpoint(object, "socks")?;
+    validate_optional_proxy_endpoint(object, "http")?;
+    validate_optional_proxy_endpoint(object, "ssl")?;
+
+    if let Some(version) = object.get("socksVersion")
+        && !version.is_null()
+        && !matches!(version.as_u64(), Some(4 | 5))
+    {
+        return Err("proxy.settings.socksVersion must be 4 or 5".to_owned());
+    }
+    if let Some(proxy_dns) = object.get("proxyDNS")
+        && !proxy_dns.is_null()
+        && !proxy_dns.is_boolean()
+    {
+        return Err("proxy.settings.proxyDNS must be a boolean".to_owned());
+    }
+    if let Some(http_all) = object.get("httpProxyAll")
+        && !http_all.is_null()
+        && !http_all.is_boolean()
+    {
+        return Err("proxy.settings.httpProxyAll must be a boolean".to_owned());
+    }
+    if let Some(passthrough) = object.get("passthrough")
+        && !passthrough.is_null()
+        && !passthrough.is_string()
+    {
+        return Err("proxy.settings.passthrough must be a string".to_owned());
+    }
+    Ok(())
+}
+
+fn normalize_socks_url(raw: &str, socks_version: u64, proxy_dns: Option<bool>) -> String {
+    if let Some((scheme, rest)) = raw.split_once("://") {
+        if scheme.eq_ignore_ascii_case("socks5+ssh") && proxy_dns == Some(true) {
+            return format!("socks5h+ssh://{rest}");
+        }
+        if scheme.eq_ignore_ascii_case("socks5") && proxy_dns == Some(true) {
+            return format!("socks5h://{rest}");
+        }
+        return raw.to_owned();
+    }
+    let resolve_dns = proxy_dns.unwrap_or(socks_version == 5);
+    let scheme = match (socks_version, resolve_dns) {
+        (4, true) => "socks4a",
+        (4, false) => "socks4",
+        (_, true) => "socks5h",
+        (_, false) => "socks5",
+    };
+    format!("{scheme}://{raw}")
+}
+
+fn normalize_http_url(raw: &str) -> String {
+    if raw.contains("://") {
+        raw.to_owned()
+    } else {
+        format!("http://{raw}")
+    }
+}
+
+/// Returns the winning extension's normalized proxy configuration as JSON:
+/// `{ "mode": "none"|"system"|"manual", "httpProxy": "...", "httpsProxy": "...", "noProxy": [...] }`,
+/// or `None` if no extension currently controls `proxy.settings`.
+pub fn proxy_settings() -> Option<String> {
+    let value = CONTROLLED.with_borrow(|controlled| controlled.winner("proxy", "settings").map(|(_, value)| value))?;
+    let object = value.as_object()?;
+    let mode = object.get("proxyType").and_then(Value::as_str).unwrap_or("system");
+
+    if mode != "manual" {
+        return Some(json!({ "mode": mode }).to_string());
+    }
+
+    let socks_version = object.get("socksVersion").and_then(Value::as_u64).unwrap_or(5);
+    let proxy_dns = object.get("proxyDNS").and_then(Value::as_bool);
+    let http_proxy_all = object.get("httpProxyAll").and_then(Value::as_bool).unwrap_or(false);
+
+    let socks = object
+        .get("socks")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| normalize_socks_url(s, socks_version, proxy_dns));
+    let http = object
+        .get("http")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_http_url);
+    let ssl = object
+        .get("ssl")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_http_url);
+
+    let http_proxy = http.clone().or_else(|| socks.clone()).unwrap_or_default();
+    let https_proxy = if http_proxy_all {
+        http.or(ssl).or(socks).unwrap_or_default()
+    } else {
+        ssl.or(socks).unwrap_or_default()
+    };
+
+    let no_proxy: Vec<String> = object
+        .get("passthrough")
+        .and_then(Value::as_str)
+        .map(|s| {
+            s.split(|c: char| c == ',' || c.is_ascii_whitespace())
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Some(
+        json!({
+            "mode": "manual",
+            "httpProxy": http_proxy,
+            "httpsProxy": https_proxy,
+            "noProxy": no_proxy,
+        })
+        .to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -614,5 +782,70 @@ mod tests {
         assert!(websites(true).is_err());
         did_unload("first");
         assert_eq!(level("first"), "controllable_by_this_extension");
+    }
+
+    #[test]
+    fn extensions_control_proxy_settings_including_ssh() {
+        let proxy_perm = permissions(&["proxy"]);
+        did_load("vpn-ext");
+        assert_eq!(proxy_settings(), None);
+        assert_eq!(
+            handle(
+                "vpn-ext",
+                "proxy",
+                "set",
+                &[
+                    json!("settings"),
+                    json!({
+                        "value": {
+                            "proxyType": "manual",
+                            "socks": "socks5h+ssh://my-box",
+                            "passthrough": "localhost, .internal"
+                        }
+                    })
+                ],
+                &proxy_perm
+            ),
+            Ok(json!(true))
+        );
+        let parsed: Value = serde_json::from_str(&proxy_settings().unwrap()).unwrap();
+        assert_eq!(parsed["mode"], "manual");
+        assert_eq!(parsed["httpProxy"], "socks5h+ssh://my-box");
+        assert_eq!(parsed["httpsProxy"], "socks5h+ssh://my-box");
+        assert_eq!(parsed["noProxy"], json!(["localhost", ".internal"]));
+
+        // Reject invalid SSH proxy host (flag injection).
+        assert!(
+            handle(
+                "vpn-ext",
+                "proxy",
+                "set",
+                &[
+                    json!("settings"),
+                    json!({
+                        "value": {
+                            "proxyType": "manual",
+                            "socks": "socks5h+ssh://-oProxyCommand=evil"
+                        }
+                    })
+                ],
+                &proxy_perm
+            )
+            .is_err()
+        );
+
+        // Clearing releases control.
+        assert_eq!(
+            handle(
+                "vpn-ext",
+                "proxy",
+                "clear",
+                &[json!("settings"), Value::Null],
+                &proxy_perm
+            ),
+            Ok(json!(true))
+        );
+        assert_eq!(proxy_settings(), None);
+        did_unload("vpn-ext");
     }
 }

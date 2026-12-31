@@ -1547,6 +1547,44 @@
             </div>
 
             <div class="tab-panel" id="tab-advanced" data-title="Advanced">
+                <h3 class="card-title">Proxy</h3>
+                <div class="card">
+                    <div class="card-body">
+                        <span id="proxy-controlled-by-extension" class="forcibly-enabled hidden">
+                            Proxy settings are currently controlled by an extension
+                        </span>
+                        <div class="card-group inline-container control-row">
+                            <label for="proxy-mode">Proxy mode</label>
+                            <select id="proxy-mode">
+                                <option value="system">System / Environment</option>
+                                <option value="none">Direct (no proxy)</option>
+                                <option value="manual">Manual proxy</option>
+                            </select>
+                        </div>
+                        <div id="manual-proxy-settings" class="hidden">
+                            <div class="card-group inline-container control-row">
+                                <label for="proxy-url">Proxy URL</label>
+                                <input
+                                    id="proxy-url"
+                                    type="text"
+                                    placeholder="socks5h+ssh://my-box or socks5h://127.0.0.1:1080"
+                                    spellcheck="false"
+                                />
+                            </div>
+                            <div class="card-group inline-container control-row">
+                                <label for="proxy-no-proxy">Bypass proxy for</label>
+                                <input
+                                    id="proxy-no-proxy"
+                                    type="text"
+                                    placeholder="localhost, .internal, 10.0.0.0/8"
+                                    spellcheck="false"
+                                />
+                            </div>
+                        </div>
+                        <p id="proxy-status" class="description hidden" role="status"></p>
+                    </div>
+                </div>
+
                 <h3 class="card-title">DNS</h3>
                 <div class="card">
                     <div class="card-body">

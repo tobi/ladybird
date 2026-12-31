@@ -624,4 +624,13 @@ bool ExtensionRegistry::network_prediction_enabled()
     return FFI::web_extensions_network_prediction_enabled();
 }
 
+Optional<ByteString> ExtensionRegistry::proxy_settings()
+{
+    Optional<ByteString> result;
+    FFI::web_extensions_proxy_settings(&result, [](void* context, FFI::FfiBytes bytes) {
+        *static_cast<Optional<ByteString>*>(context) = ByteString { reinterpret_cast<char const*>(bytes.data), bytes.length };
+    });
+    return result;
+}
+
 }
