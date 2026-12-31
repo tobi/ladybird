@@ -40,6 +40,7 @@ class QWindow;
 
 namespace Ladybird {
 
+class SwipeIndicator;
 class WaylandPageSurface;
 class WebContentView;
 enum class LayerUpdateStage : u8;
@@ -82,6 +83,11 @@ public:
     WebContentView* view_shown_before_whose_frame_qt_paints() const;
 #endif
 
+    void show_swipe_indicator(bool swipes_back, qreal progress);
+    void confirm_swipe_indicator();
+    void hide_swipe_indicator(bool swipes_back);
+    void hide_swipe_indicator_at_once();
+
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
     void update_layer_frames();
     void update_page_layer_background_color();
@@ -89,10 +95,6 @@ public:
     void synchronize_resize_with_remote_layer();
     // The page is dimmed under a page dialog by as much as the shown view says.
     void update_page_dim();
-
-    void show_swipe_indicator(bool swipes_back, qreal progress);
-    void confirm_swipe_indicator();
-    void hide_swipe_indicator(bool swipes_back);
 #endif
 
 #ifdef LADYBIRD_QT_USE_WIN32_PAGE_WINDOW
@@ -146,6 +148,8 @@ private:
     // Compositor does the same for a remote layer.
     QTimer m_time_left_to_keep_frame_of_view_shown_before;
 #ifndef LADYBIRD_QT_USE_IOSURFACE_LAYER
+    SwipeIndicator* ensure_swipe_indicator();
+    OwnPtr<SwipeIndicator> m_swipe_indicator;
     WebContentView* m_view_shown_before { nullptr };
 #endif
 
@@ -161,7 +165,6 @@ private:
     void detach_page_layer_from_native_view();
     bool ensure_page_layer_attached_to_native_view();
     void update_remote_layer_host();
-    void hide_swipe_indicator_at_once();
     void await_resized_frame_before_commit(u64 token);
     void release_resized_frame_with_commit(u64 token);
     void destroy_layers();
@@ -243,6 +246,8 @@ private:
     HashTable<Gfx::SharedImageBuffer const*> backing_stores_of_views() const;
     QRect rect_shown_in_window() const;
     QPoint position_in_surface_of(QWindow const& parent, QPoint) const;
+    bool show_swipe_indicator_image(QImage const&, QPoint position);
+    void hide_swipe_indicator_image();
 
     // Shows the frames of the shown view on Wayland by handing their dma-bufs to the compositor of the desktop. Without
     // it, the page's window draws them in a swap chain of its own.

@@ -142,16 +142,14 @@ static bool websites_prefer_dark()
 static Core::AnonymousBuffer make_system_theme_from_qt_palette(QWidget&, WebContentView::PaletteMode);
 static Optional<RemoteView::ScreenRects> screen_rects_from_qt();
 
-#ifdef AK_OS_MACOS
-struct AppKitScrollGestureData : Web::BrowserInputData {
-    explicit AppKitScrollGestureData(u64 gesture)
+struct ScrollGestureData : Web::BrowserInputData {
+    explicit ScrollGestureData(u64 gesture)
         : gesture(gesture)
     {
     }
 
     u64 gesture { 0 };
 };
-#endif
 
 WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebContentViewInitialState initial_state)
     : WebContentViewBase(window)
@@ -435,10 +433,8 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
 #endif
 
     on_finish_handling_mouse_event = [this](Web::MouseEvent const& event, Web::EventResult result) {
-#ifdef AK_OS_MACOS
         if (result == Web::EventResult::NothingToScroll && event.browser_data)
-            track_scroll_gesture_as_swipe(event, as<AppKitScrollGestureData>(*event.browser_data).gesture);
-#endif
+            track_scroll_gesture_as_swipe(event, as<ScrollGestureData>(*event.browser_data).gesture);
         if (event.type == Web::MouseEvent::Type::MouseUp && event.button == Web::UIEvents::MouseButton::Primary && result != Web::EventResult::Dropped)
             show_input_panel_for_click();
     };
@@ -1323,6 +1319,9 @@ void WebContentView::mouseMoveEvent(QMouseEvent* event)
 
 void WebContentView::mousePressEvent(QMouseEvent* event)
 {
+#ifndef AK_OS_MACOS
+    cancel_swipe_navigation(false);
+#endif
     if (m_compositor_layer_picker.has_value()) {
         if (event->button() == Qt::MouseButton::LeftButton) {
             auto position = node_picker_position_for(*event);
@@ -1422,10 +1421,87 @@ void WebContentView::wheelEvent(QWheelEvent* event)
         enqueue_native_event(Web::MouseEvent::Type::MouseWheel, *event, Web::ScrollGesturePhase::Momentum);
         return;
     }
+#else
+    if (handle_wheel_event_for_swipe(*event))
+        return;
 #endif
 
     enqueue_native_event(Web::MouseEvent::Type::MouseWheel, *event);
 }
+
+#ifndef AK_OS_MACOS
+bool WebContentView::handle_wheel_event_for_swipe(QWheelEvent& event)
+{
+    auto wheel_delta = wheel_delta_from_qt_event(event);
+    auto action = m_swipe_navigation.handle_wheel_event(event.phase(), wheel_delta.delta.x());
+    if (action.cancelled_previous_swipes_back.has_value()) {
+        if (auto* host = is_shown_by_page_host() ? page_host() : nullptr)
+            host->hide_swipe_indicator(*action.cancelled_previous_swipes_back);
+    }
+
+    switch (action.kind) {
+    case SwipeNavigationTracker::WheelActionKind::ForwardToPage:
+        m_pending_wheel_gesture_id = action.gesture_id;
+        return false;
+    case SwipeNavigationTracker::WheelActionKind::UpdateSwipe:
+        if (auto* host = is_shown_by_page_host() ? page_host() : nullptr)
+            host->show_swipe_indicator(action.swipes_back, action.progress);
+        event.accept();
+        return true;
+    case SwipeNavigationTracker::WheelActionKind::FinishSwipe: {
+        auto* host = is_shown_by_page_host() ? page_host() : nullptr;
+        bool can_navigate = action.navigates && (action.swipes_back ? can_navigate_back() : can_navigate_forward());
+        if (can_navigate) {
+            if (host)
+                host->confirm_swipe_indicator();
+            traverse_the_history_by_delta(action.swipes_back ? -1 : 1);
+        } else if (host) {
+            host->hide_swipe_indicator(action.swipes_back);
+        }
+        event.accept();
+        return true;
+    }
+    case SwipeNavigationTracker::WheelActionKind::ConsumeSilently:
+        event.accept();
+        return true;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+void WebContentView::track_scroll_gesture_as_swipe(Web::MouseEvent const& wheel_event, u64 gesture_id)
+{
+    auto swipe = m_swipe_navigation.begin_swipe(gesture_id, wheel_event.wheel_delta_x, can_navigate_back(), can_navigate_forward());
+    if (!swipe.has_value())
+        return;
+
+    // We keep the rest of the gesture's wheel events to ourselves, so nothing else ends the gesture for the
+    // compositor. Using Discrete precision ends scrolling cleanly without starting a synthetic fling.
+    auto gesture_end = wheel_event.clone_without_browser_data();
+    gesture_end.wheel_delta_x = 0;
+    gesture_end.wheel_delta_y = 0;
+    gesture_end.wheel_tick_120ths_x = 0;
+    gesture_end.wheel_tick_120ths_y = 0;
+    gesture_end.wheel_delta_precision = Web::WheelDeltaPrecision::Discrete;
+    gesture_end.scroll_gesture_phase = Web::ScrollGesturePhase::Ended;
+    enqueue_input_event(AK::move(gesture_end));
+
+    if (auto* host = is_shown_by_page_host() ? page_host() : nullptr)
+        host->show_swipe_indicator(swipe->swipes_back, swipe->progress);
+}
+
+void WebContentView::cancel_swipe_navigation(bool hide_at_once)
+{
+    auto swipes_back = m_swipe_navigation.cancel();
+    if (!swipes_back.has_value())
+        return;
+    if (auto* host = is_shown_by_page_host() ? page_host() : nullptr) {
+        if (hide_at_once)
+            host->hide_swipe_indicator_at_once();
+        else
+            host->hide_swipe_indicator(*swipes_back);
+    }
+}
+#endif
 
 void WebContentView::mouseDoubleClickEvent(QMouseEvent* event)
 {
@@ -1509,6 +1585,9 @@ static bool wants_input_panel(WebView::ViewImplementation::InputMethodState cons
 
 void WebContentView::focusOutEvent(QFocusEvent*)
 {
+#ifndef AK_OS_MACOS
+    cancel_swipe_navigation(true);
+#endif
     if (m_data_list_popup)
         m_data_list_popup->dismiss();
     // NB: The page hears of the focus only once the events of a change of focus have all arrived, and not at all if the
@@ -1598,6 +1677,10 @@ void WebContentView::show_in_page_host_of_its_own()
 // Qt paints the view itself wherever its page host does not show its page.
 void WebContentView::did_change_whether_page_host_shows_view()
 {
+#ifndef AK_OS_MACOS
+    if (!is_shown_by_page_host())
+        cancel_swipe_navigation(true);
+#endif
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
     update_whether_qt_paints_view();
 #else
@@ -2547,6 +2630,9 @@ AccessibilityInterface* WebContentView::take_accessibility_interface(i64 node_id
 
 void WebContentView::hideEvent(QHideEvent* event)
 {
+#ifndef AK_OS_MACOS
+    cancel_swipe_navigation(true);
+#endif
     if (m_data_list_popup)
         m_data_list_popup->dismiss();
     WebContentViewBase::hideEvent(event);
@@ -3557,7 +3643,10 @@ void WebContentView::enqueue_native_event(Web::MouseEvent::Type type, QSinglePoi
         wheel_delta_precision = wheel_delta.precision;
         scroll_gesture_phase = scroll_gesture_phase_the_platform_reports.value_or(scroll_gesture_phase_from_qt_event(wheel_event));
 #ifdef AK_OS_MACOS
-        browser_data = make<AppKitScrollGestureData>(appkit_scroll_gesture_of(wheel_event));
+        browser_data = make<ScrollGestureData>(appkit_scroll_gesture_of(wheel_event));
+#else
+        if (auto gesture_id = AK::exchange(m_pending_wheel_gesture_id, 0); gesture_id != 0)
+            browser_data = make<ScrollGestureData>(gesture_id);
 #endif
     }
 

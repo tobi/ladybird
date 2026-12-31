@@ -821,7 +821,7 @@ TEST_CASE(hidden_sidebar_shows_over_the_page_at_the_edge_of_the_window)
     // Something that is dragged out of the window before the sidebar shows can no longer be dropped there.
     QtGuiTest::synthesizeMouseEvent(edge, Qt::LeftButton, Qt::LeftButton, QEvent::MouseButtonPress, Qt::NoModifier);
     QMimeData mime_data;
-    QDragEnterEvent drag_enter(window.windowHandle()->mapFromGlobal(edge), Qt::CopyAction, &mime_data, Qt::LeftButton, Qt::NoModifier);
+    QDragEnterEvent drag_enter(QPointF(window.windowHandle()->mapFromGlobal(edge)), Qt::CopyAction, &mime_data, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(window.windowHandle(), &drag_enter);
     QDragLeaveEvent drag_leave;
     QCoreApplication::sendEvent(window.windowHandle(), &drag_leave);
@@ -6065,3 +6065,81 @@ TEST_CASE(changing_the_active_tab_during_a_strip_drag_cancels_the_move)
     EXPECT_EQ(window.tab_at(0), first_tab);
     EXPECT_EQ(window.current_tab(), first_tab);
 }
+
+#ifndef AK_OS_MACOS
+TEST_CASE(two_finger_swipe_traverses_history_when_page_cannot_scroll_sideways)
+{
+    Test::PageServer server { [](StringView path) {
+        if (path == "/swipe"sv) {
+            return Test::PageResponse {
+                .body = R"html(
+                    <!DOCTYPE html>
+                    <style>
+                        html, body { margin: 0; width: 100%; height: 2000px; }
+                        #scroller { width: 200px; height: 100px; overflow-x: scroll; overflow-y: hidden; }
+                        #scroller > div { width: 1200px; height: 100px; }
+                    </style>
+                    <div id="scroller"><div></div></div>
+                    <script>
+                        history.pushState(null, '', '#second');
+                        window.cancelWheel = false;
+                        window.addEventListener('wheel', event => {
+                            if (window.cancelWheel)
+                                event.preventDefault();
+                        }, { passive: false });
+                    </script>
+                )html"sv,
+            };
+        }
+        return Test::PageResponse {};
+    } };
+
+    BrowserWindow window({ URL::about_blank() });
+    window.resize(640, 480);
+    window.show();
+    auto& view = window.view();
+    view.load(server.url("127.0.0.1"sv, "/swipe"sv));
+    EXPECT(QTest::qWaitFor([&] { return view.url().fragment() == "second"sv && view.can_navigate_back() && view.has_frame_at_viewport_size(); }));
+
+    auto send_wheel = [&](QPoint local_position, Qt::ScrollPhase phase, QPoint pixel_delta) {
+        auto global = view.mapToGlobal(local_position);
+        QWheelEvent event { QPointF(local_position), QPointF(global), pixel_delta, {}, Qt::NoButton, Qt::NoModifier, phase, false };
+        QCoreApplication::sendEvent(&view, &event);
+    };
+
+    auto center = view.rect().center();
+
+    // A short swipe back under the threshold does not navigate.
+    send_wheel(center, Qt::ScrollBegin, { 60, 0 });
+    QTest::qWait(50);
+    send_wheel(center, Qt::ScrollUpdate, { 120, 0 });
+    send_wheel(center, Qt::ScrollEnd, {});
+    QTest::qWait(50);
+    EXPECT_EQ(view.url().fragment(), "second"sv);
+
+    // A full two-finger swipe right (positive Qt pixelDelta.x -> negative wheel_delta_x) navigates back.
+    send_wheel(center, Qt::ScrollBegin, { 80, 0 });
+    QTest::qWait(50);
+    send_wheel(center, Qt::ScrollUpdate, { 140, 0 });
+    send_wheel(center, Qt::ScrollUpdate, { 140, 0 });
+    send_wheel(center, Qt::ScrollEnd, {});
+    EXPECT(QTest::qWaitFor([&] { return !view.url().fragment().has_value() && view.can_navigate_forward(); }));
+
+    // A full two-finger swipe left (negative Qt pixelDelta.x -> positive wheel_delta_x) navigates forward.
+    send_wheel(center, Qt::ScrollBegin, { -80, 0 });
+    QTest::qWait(50);
+    send_wheel(center, Qt::ScrollUpdate, { -140, 0 });
+    send_wheel(center, Qt::ScrollUpdate, { -140, 0 });
+    send_wheel(center, Qt::ScrollEnd, {});
+    EXPECT(QTest::qWaitFor([&] { return view.url().fragment() == "second"sv && view.can_navigate_back(); }));
+
+    // A swipe that starts past threshold and then turns back cancels instead of navigating.
+    send_wheel(center, Qt::ScrollBegin, { 80, 0 });
+    QTest::qWait(50);
+    send_wheel(center, Qt::ScrollUpdate, { 300, 0 });
+    send_wheel(center, Qt::ScrollUpdate, { -40, 0 });
+    send_wheel(center, Qt::ScrollEnd, {});
+    QTest::qWait(50);
+    EXPECT_EQ(view.url().fragment(), "second"sv);
+}
+#endif

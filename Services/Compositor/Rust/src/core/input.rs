@@ -13,7 +13,7 @@ use libcompositing_rust::ipc_types::{
 };
 use libcompositing_rust::scrolling::{
     InputRoutingDecision, KeyEvent, KeyEventType, MouseButton, MouseEvent, MouseEventType, NestedContextHit,
-    PinchEvent, ScrollGesturePhase,
+    PinchEvent, ScrollGesturePhase, WheelDeltaPrecision,
 };
 
 impl CompositorCore {
@@ -160,9 +160,12 @@ impl CompositorCore {
             self.dispatch_scroll_fling_step(context_id, context, end_event, now);
 
             // If the gesture continues as a fling, the end of the fling is the end of the gesture.
+            // A non-precise gesture end (such as when the UI takes over a gesture for a swipe) ends scrolling without
+            // starting a fling.
             let synthesizes_scroll_momentum = context.borrow().presentation_synthesizes_scroll_momentum();
             let starts_fling = synthesizes_scroll_momentum
                 && event.scroll_gesture_phase == ScrollGesturePhase::Ended
+                && event.wheel_delta_precision == WheelDeltaPrecision::Precise
                 && context.borrow_mut().start_scroll_fling_if_flicked(&event, now);
             if starts_fling {
                 consume(InputRoutingDecision::FlingStarted);

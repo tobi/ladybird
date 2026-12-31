@@ -32,6 +32,9 @@
 #include <UI/Qt/PageOverlays.h>
 #include <UI/Qt/RemoteView.h>
 #include <UI/Qt/ScreenshotSelectionOverlay.h>
+#ifndef AK_OS_MACOS
+#    include <UI/Qt/SwipeNavigation.h>
+#endif
 
 #include <LibWebCommon/Page/QueuedInputEvent.h>
 #include <QColor>
@@ -415,9 +418,9 @@ private:
     // Tells a lock from the ones before it.
     u64 m_pointer_lock_number { 0 };
 
-#ifdef AK_OS_MACOS
-    void track_scroll_gesture_as_swipe(Web::MouseEvent const&, u64 appkit_gesture);
+    void track_scroll_gesture_as_swipe(Web::MouseEvent const&, u64 gesture);
 
+#ifdef AK_OS_MACOS
     NativeTextEditingBindings m_native_text_editing_bindings;
 
     void hold_cursor_for_pointer_lock();
@@ -429,6 +432,12 @@ private:
     std::unique_ptr<QWheelEvent> m_wheel_end_awaiting_momentum;
     Qt::ScrollPhase m_last_wheel_event_phase { Qt::NoScrollPhase };
     quint64 m_last_wheel_event_timestamp { 0 };
+#else
+    bool handle_wheel_event_for_swipe(QWheelEvent&);
+    void cancel_swipe_navigation(bool hide_at_once);
+
+    SwipeNavigationTracker m_swipe_navigation;
+    u64 m_pending_wheel_gesture_id { 0 };
 #endif
 
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
