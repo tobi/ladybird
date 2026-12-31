@@ -16,6 +16,7 @@
 #include <UI/Qt/PageDialogs.h>
 #include <UI/Qt/PagePrompts.h>
 #include <UI/Qt/Popover.h>
+#include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Theme.h>
 #include <UI/Qt/WebContentView.h>
 
@@ -30,12 +31,14 @@ ExtensionSidePanel::ExtensionSidePanel(BrowserWindow& window, Optional<u64> hub_
     , m_window(window)
     , m_extension_id(AK::move(extension_id))
 {
+    setObjectName("LadybirdExtensionSidePanel");
     setAutoFillBackground(true);
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
     m_resize_handle = new QWidget(this);
+    m_resize_handle->setObjectName("LadybirdExtensionSidePanelResizeHandle");
     m_resize_handle->setFixedWidth(RESIZE_HANDLE_WIDTH);
     m_resize_handle->setCursor(Qt::SplitHCursor);
     m_resize_handle->installEventFilter(this);
@@ -48,6 +51,7 @@ ExtensionSidePanel::ExtensionSidePanel(BrowserWindow& window, Optional<u64> hub_
     layout->addWidget(column, 1);
 
     m_header = new QWidget(column);
+    m_header->setObjectName("LadybirdExtensionSidePanelHeader");
     m_header->setFixedHeight(HEADER_HEIGHT);
     auto* header_layout = new QHBoxLayout(m_header);
     header_layout->setContentsMargins(8, 0, 4, 0);
@@ -59,6 +63,7 @@ ExtensionSidePanel::ExtensionSidePanel(BrowserWindow& window, Optional<u64> hub_
     m_icon->setFocusPolicy(Qt::NoFocus);
     header_layout->addWidget(m_icon, 0, Qt::AlignVCenter);
     m_title = new QLabel(m_header);
+    m_title->setObjectName("LadybirdExtensionSidePanelTitle");
     m_title->setTextFormat(Qt::PlainText);
     m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     header_layout->addWidget(m_title, 1, Qt::AlignVCenter);
@@ -98,6 +103,7 @@ ExtensionSidePanel::ExtensionSidePanel(BrowserWindow& window, Optional<u64> hub_
     m_page_prompts = make<PagePrompts>(*this, *m_view, [this](Popover& popover) {
         move_popover_below(popover, *m_header, PopoverAlignment::Leading);
     });
+    update_chrome_style();
 }
 
 ExtensionSidePanel::~ExtensionSidePanel() = default;
@@ -106,6 +112,8 @@ bool ExtensionSidePanel::event(QEvent* event)
 {
     if (m_page_prompts && first_is_one_of(event->type(), QEvent::Show, QEvent::Hide, QEvent::WindowActivate, QEvent::WindowDeactivate))
         m_page_prompts->host_visibility_changed();
+    if (first_is_one_of(event->type(), QEvent::PaletteChange, QEvent::ApplicationPaletteChange, QEvent::ThemeChange, QEvent::WindowActivate, QEvent::WindowDeactivate))
+        update_chrome_style();
     return QWidget::event(event);
 }
 
@@ -169,12 +177,67 @@ bool ExtensionSidePanel::eventFilter(QObject* watched, QEvent* event)
 
 void ExtensionSidePanel::update_chrome_style()
 {
-    auto palette = Theme::chrome_palette(m_window);
-    setPalette(palette);
-    m_page_prompts->update_chrome_style();
+    if (m_is_updating_chrome_style)
+        return;
+    m_is_updating_chrome_style = true;
+
+    auto chrome_palette = Theme::chrome_palette(m_window);
+    auto const& colors = Theme::chrome(chrome_palette);
+    auto hover = ChromeStyle::style_sheet_color(colors.hover);
+    auto pressed = ChromeStyle::style_sheet_color(ChromeStyle::over(colors.hover, colors.hover));
+    setStyleSheet(qformatted(R"(
+QWidget#LadybirdExtensionSidePanel {{
+    background: {0};
+    color: {2};
+}}
+QWidget#LadybirdExtensionSidePanelResizeHandle {{
+    background: {0};
+    border-left: 1px solid {1};
+}}
+QWidget#LadybirdExtensionSidePanelHeader {{
+    background: {0};
+    color: {2};
+    border-bottom: 1px solid {1};
+}}
+QLabel#LadybirdExtensionSidePanelTitle {{
+    color: {2};
+    background: transparent;
+}}
+QWidget#LadybirdExtensionSidePanelHeader QToolButton {{
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 4px;
+}}
+QWidget#LadybirdExtensionSidePanelHeader QToolButton#closeButton:hover {{
+    background: {3};
+}}
+QWidget#LadybirdExtensionSidePanelHeader QToolButton#closeButton:pressed {{
+    background: {4};
+}}
+)",
+        ChromeStyle::style_sheet_color(colors.toolbar),
+        ChromeStyle::style_sheet_color(colors.divider),
+        ChromeStyle::style_sheet_color(colors.text),
+        hover,
+        pressed));
+
+    auto panel_palette = Theme::chrome_surface_palette(chrome_palette);
+
+    setPalette(panel_palette);
     m_header->setAutoFillBackground(true);
-    m_header->setPalette(palette);
-    m_close_button->setIcon(create_chrome_icon(ChromeIcon::Close, palette, ChromeStyle::window_activity(*this), HEADER_ICON_SIZE));
+    m_header->setPalette(panel_palette);
+    m_resize_handle->setAutoFillBackground(true);
+    m_resize_handle->setPalette(panel_palette);
+    m_title->setPalette(panel_palette);
+    m_icon->setPalette(panel_palette);
+    m_close_button->setPalette(panel_palette);
+
+    m_close_button->setIcon(create_chrome_icon(ChromeIcon::Close, chrome_palette, ChromeStyle::window_activity(*this), HEADER_ICON_SIZE));
+    if (m_page_prompts)
+        m_page_prompts->update_chrome_style();
+
+    m_is_updating_chrome_style = false;
 }
 
 }

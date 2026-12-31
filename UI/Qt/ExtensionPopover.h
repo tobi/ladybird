@@ -58,6 +58,7 @@ public:
 
     u64 view_id() const { return m_view_id; }
     u64 owner_view_id() const { return m_owner_view_id; }
+    WebContentView& view() const { return *m_view; }
 
     void set_page_size(Gfx::IntSize);
     void show_when_ready();

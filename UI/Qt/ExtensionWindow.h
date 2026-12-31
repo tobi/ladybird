@@ -58,6 +58,7 @@ private:
 
     void connect_view();
     virtual void title_preface_changed() override;
+    void update_chrome_style();
     void update_title();
     void update_in_use_label();
     void report_to_hub();
@@ -82,6 +83,7 @@ private:
     bool m_is_closing { false };
     bool m_closing_for_extension { false };
     bool m_page_is_closed { false };
+    bool m_is_updating_chrome_style { false };
 };
 
 }

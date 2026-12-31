@@ -6043,3 +6043,45 @@ TEST_CASE(changing_the_active_tab_during_a_strip_drag_cancels_the_move)
     EXPECT_EQ(window.tab_at(0), first_tab);
     EXPECT_EQ(window.current_tab(), first_tab);
 }
+
+TEST_CASE(extension_side_panel_and_window_follow_interface_theme)
+{
+    auto& appearance = SystemAppearance::the();
+    ScopeGuard restore_theme = [&] { appearance.apply_interface_theme(WebView::ThemePreference::System); };
+
+    appearance.apply_interface_theme(WebView::ThemePreference::Light);
+    auto& browser_window = new_window_with_blank_tabs(1);
+    auto cleanup_browser = delete_after_test(browser_window);
+
+    auto& panel = browser_window.open_extension_side_panel({}, "theme-test@extensions.tests.ladybird.org"_string);
+    auto* header = panel.findChild<QWidget*>("LadybirdExtensionSidePanelHeader");
+    VERIFY(header);
+    EXPECT(panel.palette().color(QPalette::Window).lightness() > 128);
+    EXPECT(header->palette().color(QPalette::Window).lightness() > 128);
+    EXPECT(header->palette().color(QPalette::WindowText).lightness() < 128);
+
+    auto extension_window = open_extension_window();
+    VERIFY(extension_window);
+    EXPECT(extension_window->palette().color(QPalette::Window).lightness() > 128);
+    EXPECT(extension_window->palette().color(QPalette::WindowText).lightness() < 128);
+
+    appearance.apply_interface_theme(WebView::ThemePreference::Dark);
+    EXPECT(QTest::qWaitFor([&] {
+        return panel.palette().color(QPalette::Window).lightness() < 128
+            && extension_window->palette().color(QPalette::Window).lightness() < 128;
+    }));
+    EXPECT(header->palette().color(QPalette::Window).lightness() < 128);
+    EXPECT(header->palette().color(QPalette::WindowText).lightness() > 128);
+    EXPECT(extension_window->palette().color(QPalette::WindowText).lightness() > 128);
+
+    appearance.apply_interface_theme(WebView::ThemePreference::Light);
+    EXPECT(QTest::qWaitFor([&] {
+        return panel.palette().color(QPalette::Window).lightness() > 128
+            && extension_window->palette().color(QPalette::Window).lightness() > 128;
+    }));
+    EXPECT(header->palette().color(QPalette::Window).lightness() > 128);
+
+    extension_window->close();
+    EXPECT(QTest::qWaitFor([&] { return !extension_window; }));
+    browser_window.close_extension_side_panel(panel);
+}

@@ -7,6 +7,7 @@
 #include <LibCore/EventLoop.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/ElidedLabel.h>
 #include <UI/Qt/ExtensionWindow.h>
 #include <UI/Qt/HubConnection.h>
@@ -14,6 +15,7 @@
 #include <UI/Qt/PagePrompts.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Theme.h>
 #include <UI/Qt/WebContentView.h>
 #include <UI/Qt/WindowScreenObserver.h>
 
@@ -31,7 +33,9 @@ ExtensionWindow::ExtensionWindow(QString extension_name, URL::URL const& url)
     , m_extension_name(AK::move(extension_name))
     , m_initial_url(url)
 {
+    setObjectName("LadybirdExtensionWindow");
     setWindowIcon(QIcon(":/Icons/ladybird.png"));
+    setAutoFillBackground(true);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -39,12 +43,14 @@ ExtensionWindow::ExtensionWindow(QString extension_name, URL::URL const& url)
 
     // The end of a host tells whose it is, so a long one loses its start.
     m_site_label = new ElidedLabel({}, Qt::ElideLeft, this);
+    m_site_label->setObjectName("LadybirdExtensionWindowBanner");
     m_site_label->setAlignment(Qt::AlignCenter);
     m_site_label->hide();
     layout->addWidget(m_site_label);
 
     // The label wraps, so that a narrow window still tells all of what the page uses.
     m_in_use_label = new QLabel(this);
+    m_in_use_label->setObjectName("LadybirdExtensionWindowBanner");
     m_in_use_label->setWordWrap(true);
     m_in_use_label->setAlignment(Qt::AlignCenter);
     m_in_use_label->hide();
@@ -94,6 +100,7 @@ ExtensionWindow::ExtensionWindow(QString extension_name, URL::URL const& url)
     m_view->add_floating_surface(*m_toast);
 
     connect_view();
+    update_chrome_style();
     update_title();
     Application::the().add_extension_window_actions(*this);
 }
@@ -323,14 +330,50 @@ void ExtensionWindow::cancel_window_close_preflight()
     }
 }
 
+void ExtensionWindow::update_chrome_style()
+{
+    if (m_is_updating_chrome_style)
+        return;
+    m_is_updating_chrome_style = true;
+
+    auto chrome_palette = Theme::chrome_palette(*this);
+    auto const& colors = Theme::chrome(chrome_palette);
+    setStyleSheet(qformatted(R"(
+QWidget#LadybirdExtensionWindow {{
+    background: {0};
+    color: {3};
+}}
+QLabel#LadybirdExtensionWindowBanner {{
+    background: {0};
+    color: {1};
+    border-bottom: 1px solid {2};
+    padding: 4px 8px;
+}}
+)",
+        ChromeStyle::style_sheet_color(colors.toolbar),
+        ChromeStyle::style_sheet_color(colors.muted),
+        ChromeStyle::style_sheet_color(colors.divider),
+        ChromeStyle::style_sheet_color(colors.text)));
+
+    auto window_palette = Theme::chrome_surface_palette(chrome_palette);
+    setPalette(window_palette);
+    m_site_label->setPalette(window_palette);
+    m_in_use_label->setPalette(window_palette);
+
+    if (m_page_prompts)
+        m_page_prompts->update_chrome_style();
+
+    m_is_updating_chrome_style = false;
+}
+
 bool ExtensionWindow::event(QEvent* event)
 {
     if (event->type() == QEvent::WindowActivate || event->type() == QEvent::WindowDeactivate) {
         m_page_prompts->host_visibility_changed();
         report_to_hub();
     }
-    if (event->type() == QEvent::PaletteChange)
-        m_page_prompts->update_chrome_style();
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::ThemeChange)
+        update_chrome_style();
     return QWidget::event(event);
 }
 

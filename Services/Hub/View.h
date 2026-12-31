@@ -62,7 +62,7 @@ public:
     bool is_tab() const { return m_is_tab; }
 
     using ViewImplementation::rect_fitting_frame;
-    using ViewImplementation::set_page_background_color_to_system_canvas;
+    virtual void set_page_background_color_to_system_canvas(bool dark) override;
 
 private:
     // ^WebView::ViewImplementation

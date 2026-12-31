@@ -2459,6 +2459,33 @@ static QWidgetAction* extension_menu_row(QMenu& menu, Hub::ExtensionAction const
 {
     auto* row_action = new QWidgetAction(&menu);
     auto* row = new QWidget(&menu);
+    auto const& panel = Theme::panel();
+    row->setPalette(Theme::interface_palette(menu.palette()));
+    row->setStyleSheet(qformatted(R"(
+QWidget {{
+    background: transparent;
+}}
+QToolButton {{
+    color: {0};
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 4px 6px;
+}}
+QToolButton:disabled {{
+    color: {1};
+}}
+QToolButton:hover:!disabled {{
+    background: {2};
+}}
+QToolButton:pressed:!disabled {{
+    background: {3};
+}}
+)",
+        ChromeStyle::style_sheet_color(panel.text),
+        ChromeStyle::style_sheet_color(panel.muted),
+        ChromeStyle::style_sheet_color(panel.control),
+        ChromeStyle::style_sheet_color(panel.pressed)));
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(4, 0, 4, 0);
     layout->setSpacing(2);
@@ -2626,6 +2653,12 @@ void WindowToolbar::open_extension_popup(RemoteView const& owner_view, u64 view_
     popover->set_page_size(page_size);
     popover->update_chrome_style(palette());
     extension_popup_anchor().setChecked(true);
+}
+
+void WindowToolbar::update_extension_popover_palette()
+{
+    if (m_extension_popover)
+        m_extension_popover->view().update_palette();
 }
 
 void WindowToolbar::fit_feedback_popover()

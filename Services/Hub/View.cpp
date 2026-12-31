@@ -177,6 +177,12 @@ void View::set_system_theme(Core::AnonymousBuffer theme)
     take_browser_system_theme(*this, m_system_theme);
 }
 
+void View::set_page_background_color_to_system_canvas(bool dark)
+{
+    m_websites_prefer_dark = dark;
+    ViewImplementation::set_page_background_color_to_system_canvas(dark);
+}
+
 void View::set_screen_rects(ScreenRects screen_rects)
 {
     m_screen_rects = move(screen_rects);
