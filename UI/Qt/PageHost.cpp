@@ -7,6 +7,7 @@
 #include <AK/HashMap.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/PageHost.h>
+#include <UI/Qt/SwipeNavigation.h>
 #include <UI/Qt/WebContentView.h>
 #ifdef LADYBIRD_HAS_WAYLAND_GPU_QUERY
 #    include <UI/Qt/WaylandPageSurface.h>
@@ -60,6 +61,9 @@ PageHost::PageHost(QWidget& covered_widget)
 
 PageHost::~PageHost()
 {
+#ifndef LADYBIRD_QT_USE_IOSURFACE_LAYER
+    m_swipe_indicator = nullptr;
+#endif
     for (auto* view : exchange(m_views, {}))
         view->set_page_host({}, nullptr);
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
@@ -125,8 +129,8 @@ void PageHost::show_view(WebContentView* view)
         view_shown_before->did_change_whether_page_host_shows_view();
     if (view)
         view->did_change_whether_page_host_shows_view();
-#ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
     hide_swipe_indicator_at_once();
+#ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
     present_frame_of_shown_view();
     update_page_dim();
 #elif defined(LADYBIRD_QT_USE_VULKAN_WINDOW)
@@ -156,6 +160,59 @@ void PageHost::destroy_in_hub()
 }
 
 #ifndef LADYBIRD_QT_USE_IOSURFACE_LAYER
+SwipeIndicator* PageHost::ensure_swipe_indicator()
+{
+    if (!m_covered_widget)
+        return nullptr;
+    if (!m_swipe_indicator) {
+        SwipeIndicator::HostCallbacks callbacks {
+            .show_over_page = [this](QImage const& image, QPoint position) -> bool {
+#    ifdef LADYBIRD_HAS_WAYLAND_GPU_QUERY
+                return show_swipe_indicator_image(image, position);
+#    else
+                (void)image;
+                (void)position;
+                return false;
+#    endif
+            },
+            .hide_over_page = [this] {
+#    ifdef LADYBIRD_HAS_WAYLAND_GPU_QUERY
+                hide_swipe_indicator_image();
+#    endif
+            },
+            .shown_view = [this]() -> WebContentView* {
+                return m_shown_view;
+            },
+        };
+        m_swipe_indicator = make<SwipeIndicator>(*m_covered_widget, AK::move(callbacks));
+    }
+    return m_swipe_indicator.ptr();
+}
+
+void PageHost::show_swipe_indicator(bool swipes_back, qreal progress)
+{
+    if (auto* indicator = ensure_swipe_indicator())
+        indicator->show(swipes_back, progress);
+}
+
+void PageHost::confirm_swipe_indicator()
+{
+    if (m_swipe_indicator)
+        m_swipe_indicator->confirm();
+}
+
+void PageHost::hide_swipe_indicator(bool swipes_back)
+{
+    if (m_swipe_indicator)
+        m_swipe_indicator->hide(swipes_back);
+}
+
+void PageHost::hide_swipe_indicator_at_once()
+{
+    if (m_swipe_indicator)
+        m_swipe_indicator->hide_at_once();
+}
+
 WebContentView* PageHost::view_shown_before_whose_frame_qt_paints() const
 {
     if (!m_shown_view || !m_time_left_to_keep_frame_of_view_shown_before.isActive())

@@ -1713,6 +1713,26 @@ void PageHost::hide_image_over_page()
         m_shown_view->update(0, 0, 1, 1);
 }
 
+bool PageHost::show_swipe_indicator_image(QImage const& image, QPoint position)
+{
+    auto* parent = m_covered_widget->window()->windowHandle();
+    if (!m_page_surface || !m_shown_view || !parent
+        || !m_page_surface->show_overlay(*parent, image, position_in_surface_of(*parent, position), WaylandPageSurface::OverlaySlot::SwipeIndicator))
+        return false;
+    // NB: The overlay changes on screen when the browser window commits next, so have Qt repaint a pixel of it.
+    m_shown_view->update(0, 0, 1, 1);
+    return true;
+}
+
+void PageHost::hide_swipe_indicator_image()
+{
+    if (!m_page_surface)
+        return;
+    m_page_surface->hide_overlay(WaylandPageSurface::OverlaySlot::SwipeIndicator);
+    if (m_shown_view)
+        m_shown_view->update(0, 0, 1, 1);
+}
+
 void PageHost::destroy_page_surface()
 {
     m_page_surface->retire_buffers([](WaylandPageSurface::HeldBackingStore const& held) -> Function<void()> {

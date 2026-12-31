@@ -55,6 +55,7 @@ set(TEST_SOURCES
     TestSessionStore.cpp
     TestSiteSettingsPopover.cpp
     TestStringUtils.cpp
+    TestSwipeNavigation.cpp
     TestTabBar.cpp
     TestVulkanWindowGeometry.cpp
     TestWaylandSurfaceGeometry.cpp

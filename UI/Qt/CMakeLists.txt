@@ -81,6 +81,7 @@ add_library(ladybird_impl STATIC
     SiteSettingsPopover.cpp
     StringUtils.cpp
     SuggestionProvider.cpp
+    SwipeNavigation.cpp
     SystemAppearance.cpp
     SystemIdleTime.cpp
     SystemPrompt.cpp

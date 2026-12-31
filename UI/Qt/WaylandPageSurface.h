@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/Array.h>
 #include <AK/Function.h>
 #include <AK/HashTable.h>
 #include <AK/NonnullOwnPtr.h>
@@ -102,9 +103,15 @@ public:
     // Whether the compositor may still read the buffer that shows this backing store.
     bool holds_backing_store(u64 page_id, i32 bitmap_id) const;
 
-    // An image over the page, such as the address of a hovered link. It changes on screen with the parent's next commit.
-    bool show_overlay(QWindow& parent, QImage const&, QPoint logical_position);
-    void hide_overlay();
+    enum class OverlaySlot : u8 {
+        Hover,
+        SwipeIndicator,
+    };
+
+    // An image over the page, such as the address of a hovered link or the swipe navigation indicator. It changes on
+    // screen with the parent's next commit.
+    bool show_overlay(QWindow& parent, QImage const&, QPoint logical_position, OverlaySlot = OverlaySlot::Hover);
+    void hide_overlay(OverlaySlot = OverlaySlot::Hover);
 
     struct HeldBackingStore {
         u64 page_id;
@@ -202,10 +209,15 @@ private:
 
     Vector<NonnullOwnPtr<Buffer>> m_buffers;
 
-    wl_surface* m_overlay_surface { nullptr };
-    wp_viewport* m_overlay_viewport { nullptr };
-    wl_subsurface* m_overlay_subsurface { nullptr };
-    bool m_overlay_is_attached { false };
+    struct OverlaySubsurface {
+        wl_surface* surface { nullptr };
+        wp_viewport* viewport { nullptr };
+        wl_subsurface* subsurface { nullptr };
+        bool is_attached { false };
+    };
+    OverlaySubsurface& overlay_for(OverlaySlot slot) { return m_overlays[to_underlying(slot)]; }
+
+    Array<OverlaySubsurface, 2> m_overlays;
     // The compositor may read these until it releases them.
     Vector<wl_buffer*> m_overlay_buffers;
 };
