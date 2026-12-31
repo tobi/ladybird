@@ -148,7 +148,8 @@ impl ProxyConfiguration {
         };
         let proxy = proxy.as_ref()?;
         let host = host?;
-        if is_loopback(host) || self.is_excluded(host) {
+        let proxy_loopback = self.no_proxy.iter().any(|entry| entry == b"<-loopback>");
+        if (!proxy_loopback && is_loopback(host)) || self.is_excluded(host) {
             return None;
         }
         Some(proxy)
@@ -312,6 +313,12 @@ mod tests {
             "[::2]",
         ] {
             assert!(configuration.proxy_for("http", Some(host)).is_some(), "{host}");
+        }
+
+        // Chromium-style `<-loopback>` opts into routing loopback through the proxy (e.g. remote localhost over SSH).
+        let with_loopback = self::configuration(&["<-loopback>"]);
+        for host in ["localhost", "127.0.0.1", "[::1]"] {
+            assert!(with_loopback.proxy_for("http", Some(host)).is_some(), "{host}");
         }
     }
 }

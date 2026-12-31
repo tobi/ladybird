@@ -192,6 +192,20 @@ enum class ConfigVariableID : u8 {
     Count,
 };
 
+enum class ProxyMode : u8 {
+    System,
+    None,
+    Manual,
+};
+
+struct ProxySettings {
+    ProxyMode mode { ProxyMode::System };
+    ByteString url;
+    Vector<ByteString> no_proxy;
+
+    bool operator==(ProxySettings const&) const = default;
+};
+
 class WEBVIEW_API SettingsObserver {
 public:
     explicit SettingsObserver();
@@ -214,6 +228,7 @@ public:
     virtual void global_privacy_control_changed() { }
     virtual void crash_report_sending_changed() { }
     virtual void dns_settings_changed() { }
+    virtual void proxy_settings_changed() { }
     virtual void config_variable_changed(ConfigVariableID) { }
     virtual void background_networking_settings_changed() { }
     virtual void content_blocker_settings_changed() { }
@@ -344,6 +359,9 @@ public:
     // Domains whose names are looked up with the system resolver instead of a custom DNS server.
     Vector<String> const& dns_exceptions() const { return m_dns_exceptions; }
 
+    ProxySettings const& proxy_settings() const { return m_proxy_settings; }
+    void set_proxy_runtime_state(ByteString const& resolving_proxy_server, bool resolves_all_hostnames, StringView status, bool is_error, bool controlled_by_extension);
+
     bool config_variable_as_bool(ConfigVariableID id) const { return m_config_variables[to_underlying(id)] != 0; }
     // The value fits into the type that the variable is read as, which is always the same one.
     template<Integral T>
@@ -394,6 +412,7 @@ private:
     String m_custom_content_blocker_filters;
     DNSSettings m_dns_settings { SystemDNS() };
     Vector<String> m_dns_exceptions;
+    ProxySettings m_proxy_settings;
     Array<u64, to_underlying(ConfigVariableID::Count)> m_config_variables {};
 
     HashMap<String, bool> m_private_force_dark_per_host;

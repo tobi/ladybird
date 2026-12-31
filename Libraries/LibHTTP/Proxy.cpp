@@ -158,6 +158,9 @@ ProxyConfiguration ProxyConfiguration::from_environment(EnvironmentLookup const&
 
     auto proxy_from = [&](std::initializer_list<StringView> names) -> Optional<Proxy> {
         if (auto value = first_set(names); value.has_value()) {
+            // LibWebView opens the tunnel that such a URL names, and has a proxy for it only then.
+            if (value->contains("+ssh://"sv, CaseSensitivity::CaseInsensitive))
+                return {};
             if (auto proxy = Proxy::parse(*value); proxy.has_value())
                 return proxy;
             dbgln("Ignoring invalid proxy '{}'", *value);
@@ -193,7 +196,8 @@ Optional<Proxy const&> ProxyConfiguration::proxy_for(URL::URL const& url) const
 
     if (!proxy || !proxy->has_value() || !url.host().has_value())
         return {};
-    if (url.host()->is_loopback_or_localhost() || is_excluded(url.serialized_host()))
+    bool proxy_loopback = m_no_proxy.contains_slow("<-loopback>"sv);
+    if ((!proxy_loopback && url.host()->is_loopback_or_localhost()) || is_excluded(url.serialized_host()))
         return {};
     return **proxy;
 }

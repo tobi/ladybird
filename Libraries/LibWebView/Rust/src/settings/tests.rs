@@ -78,6 +78,10 @@ fn a_file_with_every_key_loads_and_is_written_with_every_value_intact() {
         let variables = written["configVariables"].as_object_mut().unwrap();
         variables.shift_remove("ui.window.ignore_pointer_in_background_windows");
     }
+    original.insert(
+        "proxySettings".to_owned(),
+        json!({ "mode": "system", "url": "", "noProxy": [] }),
+    );
     assert_eq!(written, original);
 }
 

@@ -37,6 +37,8 @@ pub mod qr_code;
 pub mod reports;
 pub mod security_key;
 pub mod settings;
+pub mod ssh_proxy;
+pub mod ssh_proxy_ffi;
 #[cfg(windows)]
 pub mod system_certificates_windows;
 pub mod system_description;

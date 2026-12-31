@@ -250,6 +250,7 @@ public:
     // The settings, as "namespace.name", whose controlling extension or value changed since the last call.
     Vector<String> take_changed_settings();
     static bool network_prediction_enabled();
+    static Optional<ByteString> proxy_settings();
     RefPtr<Extension> find_by_uuid(StringView uuid) const;
     // The extension whose files the URL names, if it is an extension URL of a loaded extension.
     RefPtr<Extension> extension_for_url(URL::URL const&) const;

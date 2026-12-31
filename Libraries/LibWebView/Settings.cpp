@@ -78,7 +78,7 @@ Settings::Settings(FFI::Settings* settings)
     : m_settings(settings)
 {
     FFI::SettingsChanges everything {};
-    everything.languages = everything.content = everything.search_engine = everything.autoplay = everything.dns = everything.content_blockers = true;
+    everything.languages = everything.content = everything.search_engine = everything.autoplay = everything.dns = everything.proxy = everything.content_blockers = true;
     read(everything);
 }
 
@@ -216,6 +216,13 @@ void Settings::take_values(FFI::SettingsValues const& values, FFI::SettingsChang
     if (changes.dns) {
         m_dns_settings = dns_settings_from(values.dns_server);
         m_dns_exceptions = to_strings(values.dns_exceptions, values.dns_exception_count);
+    }
+    if (changes.proxy) {
+        m_proxy_settings.mode = static_cast<ProxyMode>(values.proxy_settings.mode);
+        m_proxy_settings.url = string_view(values.proxy_settings.url);
+        m_proxy_settings.no_proxy.clear();
+        for (auto entry : ReadonlySpan<FFI::FfiBytes> { values.proxy_settings.no_proxy, values.proxy_settings.no_proxy_count })
+            m_proxy_settings.no_proxy.append(string_view(entry));
     }
 }
 
@@ -490,6 +497,11 @@ bool Settings::remove_content_blocker_list(StringView identifier)
     return !change({ .tag = Tag::RemoveContentBlockerList, .remove_content_blocker_list = { .identifier = ffi_bytes(identifier) } }).refused;
 }
 
+void Settings::set_proxy_runtime_state(ByteString const& resolving_proxy_server, bool resolves_all_hostnames, StringView status, bool is_error, bool controlled_by_extension)
+{
+    FFI::webview_settings_set_proxy_runtime_state(m_settings, ffi_bytes(resolving_proxy_server), resolves_all_hostnames, ffi_bytes(status), is_error, controlled_by_extension);
+}
+
 void Settings::set_dns_settings_of_command_line(DNSSettings const& settings)
 {
     auto server = settings.visit(
@@ -568,6 +580,8 @@ void SettingsObserver::settings_changed(FFI::SettingsChanges const& changes)
         crash_report_sending_changed();
     if (changes.dns)
         dns_settings_changed();
+    if (changes.proxy)
+        proxy_settings_changed();
     if (changes.background_networking)
         background_networking_settings_changed();
     if (changes.content_blockers)

@@ -22,8 +22,11 @@ libwebcommon_rust = { path = "../../LibWebCommon/Rust" }
 libunicode_rust = { path = "../../LibUnicode/Rust", features = ["idna"] }
 liburl_rust = { path = "../../LibURL/Rust", default-features = false }
 regex = { version = "1", default-features = false, features = ["std", "perf-inline", "perf-literal"] }
+russh = { version = "0.67.1", default-features = false, features = ["ring", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "flate2", "hash-sha1", "kex-dh", "kex-ecdh", "kex-mlkem", "kex-mlkem-nistp", "key-ecdsa", "key-encryption", "key-mldsa", "key-rsa"] }
 rustc-demangle = "0.1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+ssh2-config = "0.10.0"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }

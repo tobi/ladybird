@@ -1,3 +1,10 @@
+const proxyMode = document.querySelector("#proxy-mode");
+const manualProxySettings = document.querySelector("#manual-proxy-settings");
+const proxyUrl = document.querySelector("#proxy-url");
+const proxyNoProxy = document.querySelector("#proxy-no-proxy");
+const proxyStatus = document.querySelector("#proxy-status");
+const proxyControlledByExtension = document.querySelector("#proxy-controlled-by-extension");
+
 const customDnsSettings = document.querySelector("#custom-dns-settings");
 const dnsForciblyEnabled = document.querySelector("#dns-forcibly-enabled");
 const dnsProxyNote = document.querySelector("#dns-proxy-note");
@@ -20,6 +27,7 @@ const DNS_DEFAULT_PATH = "/dns-query";
 const DNS_DETECTION_TIMEOUT_MS = 30000;
 
 let DNS_SETTINGS = {};
+let PROXY_SETTINGS = {};
 
 // Track the previous type so switching transports preserves custom ports.
 let dnsTypeOfPort = "udp";
@@ -128,12 +136,54 @@ function showDnsFieldsOfType() {
 }
 
 function loadSettings(settings) {
+    if (Object.hasOwn(settings, "proxySettings")) {
+        PROXY_SETTINGS = settings.proxySettings || {};
+        loadProxySettings();
+    }
     if (!Object.hasOwn(settings, "dnsSettings")) {
         return;
     }
 
     DNS_SETTINGS = settings.dnsSettings || {};
     loadDnsSettings();
+}
+
+function loadProxySettings() {
+    proxyMode.value = PROXY_SETTINGS.mode || "system";
+    proxyUrl.value = PROXY_SETTINGS.url || "";
+    proxyNoProxy.value = (PROXY_SETTINGS.noProxy || []).join(", ");
+    manualProxySettings.classList.toggle("hidden", proxyMode.value !== "manual");
+
+    const controlled = !!PROXY_SETTINGS.controlledByExtension;
+    proxyControlledByExtension.classList.toggle("hidden", !controlled);
+    for (const control of [proxyMode, proxyUrl, proxyNoProxy]) {
+        control.disabled = controlled;
+    }
+
+    const status = PROXY_SETTINGS.status || "";
+    proxyStatus.textContent = status;
+    proxyStatus.classList.toggle("hidden", !status);
+    proxyStatus.style.color = PROXY_SETTINGS.statusIsError ? "var(--danger-color, #d9534f)" : "";
+}
+
+function sendProxySettings() {
+    const noProxy = proxyNoProxy.value
+        .split(/[\s,]+/)
+        .map(entry => entry.trim().toLowerCase())
+        .filter(Boolean);
+    const payload = {
+        mode: proxyMode.value,
+        url: proxyUrl.value.trim(),
+        noProxy,
+    };
+    if (payload.mode === "manual" && payload.url.toLowerCase().startsWith("socks5")) {
+        proxyStatus.textContent = payload.url.toLowerCase().includes("+ssh://")
+            ? `Connecting SSH tunnel (${payload.url})…`
+            : `Applying proxy (${payload.url})…`;
+        proxyStatus.style.color = "";
+        proxyStatus.classList.remove("hidden");
+    }
+    ladybird.sendMessage("setProxySettings", payload);
 }
 
 function loadDnsSettings() {
@@ -285,6 +335,14 @@ function updateDnsSettings() {
     }
     saveDnsServer(server, false);
 }
+
+proxyMode.addEventListener("change", () => {
+    manualProxySettings.classList.toggle("hidden", proxyMode.value !== "manual");
+    sendProxySettings();
+});
+
+proxyUrl.addEventListener("change", sendProxySettings);
+proxyNoProxy.addEventListener("change", sendProxySettings);
 
 dnsUpstream.addEventListener("change", () => {
     customDnsSettings.classList.toggle("hidden", dnsUpstream.value !== "custom");

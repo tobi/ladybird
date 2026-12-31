@@ -99,6 +99,7 @@
 #include <LibWebView/ProcessType.h>
 #include <LibWebView/ReportSubmission.h>
 #include <LibWebView/RequestServerManager.h>
+#include <LibWebView/RustFFI.h>
 #include <LibWebView/ServiceWorkerCacheStore.h>
 #include <LibWebView/ServiceWorkerRegistry.h>
 #include <LibWebView/ServiceWorkerStore.h>
@@ -207,6 +208,11 @@ struct ApplicationSettingsObserver final : public SettingsObserver {
     virtual void dns_settings_changed() override
     {
         Application::request_server_manager().dns_settings_changed();
+    }
+
+    virtual void proxy_settings_changed() override
+    {
+        (void)Application::the().update_proxy_configuration();
     }
 
     virtual void background_networking_settings_changed() override
@@ -377,6 +383,7 @@ SystemPromptScope::~SystemPromptScope()
 
 Application::~Application()
 {
+    FFI::webview_ssh_proxy_stop_all();
     close_all_extension_popups();
     close_all_extension_sidebars();
 
@@ -3907,6 +3914,9 @@ static Function<void()> post_report_through_request_server(URL::URL url, Vector<
 
 ErrorOr<void> Application::launch_request_server()
 {
+    // The first RequestServer must not make a request before it knows of the proxy.
+    (void)update_proxy_configuration();
+
     m_request_server_manager = make<RequestServerManager>();
     (void)TRY(m_request_server_manager->browser_instance(*m_default_session));
     ReportSubmission::set_post_function(post_report_through_request_server);
@@ -4889,6 +4899,225 @@ void Application::update_ui_process_loader_config()
     });
 }
 
+static FFI::FfiBytes ffi_bytes_of(StringView string)
+{
+    return { reinterpret_cast<u8 const*>(string.characters_without_null_termination()), string.length() };
+}
+
+// A WebRTC helper is given network access, or none if there is a proxy, when it is launched. A renderer asks for another
+// one once it has lost its helper.
+static void end_webrtc_clients()
+{
+    Vector<u64> helpers;
+    Application::process_manager().for_each_process([&](Process& process) {
+        if (process.type() == ProcessType::WebRTCClient)
+            helpers.append(process.child_id());
+    });
+    for (auto child_id : helpers)
+        (void)Application::process_manager().terminate_child(child_id, Core::Process::TerminationMode::Forceful);
+}
+
+struct RawProxySpec {
+    Optional<ByteString> http_proxy;
+    Optional<ByteString> https_proxy;
+    Vector<ByteString> no_proxy;
+};
+
+static RawProxySpec raw_proxy_spec_from_environment()
+{
+    auto first_set = [](std::initializer_list<StringView> names) -> Optional<ByteString> {
+        for (auto name : names) {
+            if (auto value = Core::Environment::get(name); value.has_value() && !value->trim_whitespace().is_empty())
+                return value->trim_whitespace();
+        }
+        return {};
+    };
+
+    auto all_proxy = first_set({ "all_proxy"sv, "ALL_PROXY"sv });
+    auto http_proxy = first_set({ "http_proxy"sv });
+    auto https_proxy = first_set({ "https_proxy"sv, "HTTPS_PROXY"sv });
+
+    Vector<ByteString> no_proxy;
+    if (auto value = first_set({ "no_proxy"sv, "NO_PROXY"sv }); value.has_value()) {
+        for (auto entry : value->view().split_view_if([](char c) { return c == ',' || is_ascii_space(c); }))
+            no_proxy.append(entry.to_byte_string().to_lowercase());
+    }
+
+    return {
+        .http_proxy = http_proxy.has_value() ? move(http_proxy) : all_proxy,
+        .https_proxy = https_proxy.has_value() ? move(https_proxy) : all_proxy,
+        .no_proxy = move(no_proxy),
+    };
+}
+
+ErrorOr<void, String> Application::update_proxy_configuration()
+{
+    m_last_proxy_error = {};
+
+    RawProxySpec spec;
+    bool controlled_by_extension = false;
+    bool explicit_none = false;
+    bool from_environment = false;
+
+    if (auto extension_json = ExtensionRegistry::proxy_settings(); extension_json.has_value()) {
+        if (auto parsed = JsonValue::from_string(*extension_json); !parsed.is_error() && parsed.value().is_object()) {
+            auto const& object = parsed.value().as_object();
+            auto mode = object.get_string("mode"sv).value_or("system"_string);
+            controlled_by_extension = true;
+            if (mode == "none"sv) {
+                explicit_none = true;
+            } else if (mode == "manual"sv) {
+                if (auto url = object.get_string("httpProxy"sv); url.has_value() && !url->is_empty())
+                    spec.http_proxy = url->to_byte_string();
+                if (auto url = object.get_string("httpsProxy"sv); url.has_value() && !url->is_empty())
+                    spec.https_proxy = url->to_byte_string();
+                if (auto arr = object.get_array("noProxy"sv); arr.has_value()) {
+                    arr->for_each([&](JsonValue const& item) {
+                        if (item.is_string())
+                            spec.no_proxy.append(item.as_string().to_byte_string().to_lowercase());
+                    });
+                }
+            } else {
+                spec = raw_proxy_spec_from_environment();
+                from_environment = true;
+            }
+        }
+    } else if (m_settings) {
+        auto const& user = m_settings->proxy_settings();
+        switch (user.mode) {
+        case ProxyMode::System:
+            spec = raw_proxy_spec_from_environment();
+            from_environment = true;
+            break;
+        case ProxyMode::None:
+            explicit_none = true;
+            break;
+        case ProxyMode::Manual:
+            if (!user.url.is_empty()) {
+                spec.http_proxy = user.url;
+                spec.https_proxy = user.url;
+            }
+            spec.no_proxy = user.no_proxy;
+            break;
+        }
+    } else {
+        spec = raw_proxy_spec_from_environment();
+        from_environment = true;
+    }
+
+    Vector<ByteString> active_ssh_urls;
+    ByteString status_text;
+    Optional<String> first_error;
+
+    auto resolve_one = [&](Optional<ByteString> const& raw_url) -> Optional<HTTP::Proxy> {
+        if (!raw_url.has_value() || raw_url->is_empty())
+            return {};
+
+        ByteString url_to_parse = *raw_url;
+        if (FFI::webview_ssh_proxy_is_ssh_url(ffi_bytes_of(*raw_url))) {
+            active_ssh_urls.append(*raw_url);
+            struct ResolveResult {
+                ByteString resolved;
+                ByteString error;
+            } result;
+            bool ok = FFI::webview_ssh_proxy_resolve_url(
+                ffi_bytes_of(*raw_url),
+                &result,
+                [](void* ctx, FFI::FfiBytes bytes) {
+                    static_cast<ResolveResult*>(ctx)->resolved = ByteString { reinterpret_cast<char const*>(bytes.data), bytes.length };
+                },
+                [](void* ctx, FFI::FfiBytes bytes) {
+                    static_cast<ResolveResult*>(ctx)->error = ByteString { reinterpret_cast<char const*>(bytes.data), bytes.length };
+                });
+            if (!ok) {
+                warnln("SSH proxy '{}' failed: {}", *raw_url, result.error);
+                if (!first_error.has_value())
+                    first_error = String::from_utf8_with_replacement_character(result.error);
+                return {};
+            }
+            url_to_parse = result.resolved;
+            if (status_text.is_empty())
+                status_text = ByteString::formatted("SSH tunnel active: {} -> {}", *raw_url, url_to_parse);
+        }
+
+        auto parsed = HTTP::Proxy::parse(url_to_parse);
+        if (!parsed.has_value()) {
+            // As before the proxy could be set elsewhere, an invalid one in the environment counts as none.
+            warnln("{} invalid proxy '{}'", from_environment ? "Ignoring"sv : "Blocking requests for"sv, url_to_parse);
+            if (!from_environment && !first_error.has_value())
+                first_error = MUST(String::formatted("Invalid proxy URL '{}'", url_to_parse));
+            return {};
+        }
+        return parsed;
+    };
+
+    Optional<HTTP::Proxy> resolved_http;
+    Optional<HTTP::Proxy> resolved_https;
+    if (!explicit_none) {
+        resolved_http = resolve_one(spec.http_proxy);
+        if (spec.https_proxy == spec.http_proxy)
+            resolved_https = resolved_http;
+        else
+            resolved_https = resolve_one(spec.https_proxy);
+    }
+
+    Vector<FFI::FfiBytes> keep_bytes;
+    keep_bytes.ensure_capacity(active_ssh_urls.size());
+    for (auto const& url : active_ssh_urls)
+        keep_bytes.unchecked_append(ffi_bytes_of(url));
+    FFI::webview_ssh_proxy_retain_only(keep_bytes.data(), keep_bytes.size());
+
+    auto had_proxy = !m_request_server_options.proxy_configuration.is_empty();
+
+    if (first_error.has_value()) {
+        // Requests must not go out directly when the proxy that was asked for is not there. Nothing without privileges
+        // can listen on this port, so every request fails until the proxy works or is turned off.
+        HTTP::Proxy const blocked { .type = HTTP::Proxy::Type::SOCKS5Hostname, .host = "127.0.0.1"sv, .port = 1, .userinfo = {} };
+        m_request_server_options.proxy_configuration = HTTP::ProxyConfiguration { blocked, blocked, move(spec.no_proxy) };
+        if (m_request_server_manager) {
+            m_request_server_manager->proxy_configuration_changed();
+            if (!had_proxy)
+                end_webrtc_clients();
+        }
+
+        m_last_proxy_error = first_error;
+        if (m_settings) {
+            m_settings->set_proxy_runtime_state({}, false, first_error->bytes_as_string_view(), true, controlled_by_extension);
+        }
+        return *first_error;
+    }
+
+    HTTP::ProxyConfiguration resolved_config { move(resolved_http), move(resolved_https), move(spec.no_proxy) };
+    m_request_server_options.proxy_configuration = move(resolved_config);
+
+    if (m_request_server_manager) {
+        m_request_server_manager->proxy_configuration_changed();
+        if (had_proxy == m_request_server_options.proxy_configuration.is_empty())
+            end_webrtc_clients();
+    }
+
+    if (m_settings) {
+        auto const& proxies = m_request_server_options.proxy_configuration;
+        auto resolves_hostnames = [](auto const& proxy) { return proxy.has_value() && proxy->resolves_hostnames(); };
+        auto const& resolving_proxy = resolves_hostnames(proxies.https_proxy()) ? proxies.https_proxy() : proxies.http_proxy();
+        ByteString proxy_server;
+        bool resolves_all = false;
+        if (resolves_hostnames(resolving_proxy)) {
+            proxy_server = ByteString::formatted(resolving_proxy->host.contains(':') ? "[{}]:{}"sv : "{}:{}"sv, resolving_proxy->host, resolving_proxy->port);
+            resolves_all = resolves_hostnames(proxies.http_proxy()) && resolves_hostnames(proxies.https_proxy());
+        }
+        if (status_text.is_empty()) {
+            if (auto const& active = proxies.https_proxy().has_value() ? proxies.https_proxy() : proxies.http_proxy(); active.has_value())
+                status_text = ByteString::formatted("Active proxy: {}", active->to_curl_url());
+            else if (explicit_none)
+                status_text = "Direct connection (proxy disabled)";
+        }
+        m_settings->set_proxy_runtime_state(proxy_server, resolves_all, status_text, false, controlled_by_extension);
+    }
+
+    return {};
+}
+
 // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/types/BrowserSetting/onChange
 void Application::extension_settings_may_have_changed()
 {
@@ -4904,6 +5133,10 @@ void Application::extension_settings_may_have_changed()
             view.network_prediction_changed();
             return IterationDecision::Continue;
         });
+    }
+    if (auto proxy_json = ExtensionRegistry::proxy_settings(); proxy_json != m_extension_proxy_settings_json) {
+        m_extension_proxy_settings_json = move(proxy_json);
+        (void)update_proxy_configuration();
     }
     auto event_name = "settings.onChange"_string;
     for (auto const& setting : changed) {

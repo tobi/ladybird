@@ -12,9 +12,9 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Appearance, AutoplayPolicy, BrowsingBehavior, CONFIG_VARIABLES, ColorTheme, ContentBlockerList, DnsServer,
-    DnsTransport, DraggedWidth, HorizontalTabMinWidthPreset, SearchEngine, ShowBookmarksBar, TabProcesses, TabSettings,
-    ThemePreference, Values, VerticalTabsPosition, WindowSettings, canonical_content_blocking_host, default_languages,
-    is_locale_available, parse_http_url, parse_url,
+    DnsTransport, DraggedWidth, HorizontalTabMinWidthPreset, ProxyMode, ProxySettings, SearchEngine, ShowBookmarksBar,
+    TabProcesses, TabSettings, ThemePreference, Values, VerticalTabsPosition, WindowSettings,
+    canonical_content_blocking_host, default_languages, is_locale_available, parse_http_url, parse_url,
 };
 use crate::permissions::PermissionName;
 
@@ -463,6 +463,10 @@ impl Values {
                 dns_settings.get("exceptions").map(dns_exceptions_from_json),
             );
         }
+
+        if let Some(proxy_settings) = json.get("proxySettings") {
+            self.proxy_settings = ProxySettings::from_json(proxy_settings);
+        }
         if let Some(config_variables) = json.object(CONFIG_VARIABLES_KEY) {
             for variable in &CONFIG_VARIABLES {
                 if let Some(value) = config_variables.get(variable.name) {
@@ -596,6 +600,7 @@ impl Values {
         );
         insert("contentBlockers", self.content_blockers_to_json());
         insert("dnsSettings", self.dns_settings_to_json());
+        insert("proxySettings", self.proxy_settings_to_json());
 
         let config_variables = CONFIG_VARIABLES
             .iter()
@@ -668,6 +673,47 @@ impl Values {
             });
         }
         json
+    }
+
+    fn proxy_settings_to_json(&self) -> Value {
+        let mut json = json!({
+            "mode": self.proxy_settings.mode.name(),
+            "url": self.proxy_settings.url,
+            "noProxy": self.proxy_settings.no_proxy,
+        });
+        if !self.environment.proxy_status.is_empty() {
+            json["status"] = self.environment.proxy_status.as_str().into();
+        }
+        if self.environment.proxy_status_is_error {
+            json["statusIsError"] = true.into();
+        }
+        if self.environment.proxy_controlled_by_extension {
+            json["controlledByExtension"] = true.into();
+        }
+        json
+    }
+}
+
+impl ProxySettings {
+    pub fn from_json(json: &Value) -> Self {
+        let mode = json
+            .string("mode")
+            .and_then(ProxyMode::from_name)
+            .unwrap_or(ProxyMode::System);
+        let url = json.string("url").map(|s| s.trim().to_owned()).unwrap_or_default();
+        let no_proxy = json
+            .get("noProxy")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { mode, url, no_proxy }
     }
 }
 
